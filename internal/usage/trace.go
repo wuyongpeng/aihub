@@ -12,6 +12,32 @@ type Stage struct {
 	DurationMs int64     `json:"duration_ms"`
 }
 
+// Attempt 是一次上游尝试。只保留供应商、模型和错误码，不保存正文。
+type Attempt struct {
+	Provider      string `json:"provider"`
+	UpstreamModel string `json:"upstream_model"`
+	ErrorCode     string `json:"error_code,omitempty"`
+	ErrorMessage  string `json:"error_message,omitempty"`
+	DurationMs    int64  `json:"duration_ms"`
+	SwitchedTo    string `json:"switched_to,omitempty"`
+	Result        string `json:"result"`
+}
+
+// LatencySplit 是网关开销、上游首包和流式输出的毫秒数。
+type LatencySplit struct {
+	GatewayMs  int64 `json:"gateway_ms"`
+	UpstreamMs int64 `json:"upstream_ms"`
+	StreamMs   int64 `json:"stream_ms"`
+}
+
+// StreamRhythm 保存首包时间和不超过 200 个包间隔采样，不保存分片内容。
+type StreamRhythm struct {
+	FirstByteMs int64   `json:"first_byte_ms"`
+	GapAvgMs    int64   `json:"gap_avg_ms"`
+	GapMaxMs    int64   `json:"gap_max_ms"`
+	GapsMs      []int64 `json:"gaps_ms"`
+}
+
 // TraceDoc 随用量记录一起异步落库。
 type TraceDoc struct {
 	RequestID     string
@@ -21,7 +47,11 @@ type TraceDoc struct {
 	ErrorCode     string
 	Provider      string
 	UpstreamModel string
+	UpstreamError string
 	Stages        []Stage
+	Attempts      []Attempt
+	Latency       LatencySplit
+	Stream        *StreamRhythm
 	CreatedAt     time.Time
 }
 

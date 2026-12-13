@@ -254,9 +254,42 @@ func (a *API) getTrace(w http.ResponseWriter, r *http.Request) {
 		}
 		stages = append(stages, item)
 	}
-	writeData(w, http.StatusOK, map[string]any{
+	attempts := make([]map[string]any, 0, len(row.Attempts))
+	for _, at := range row.Attempts {
+		item := map[string]any{
+			"provider": at.Provider, "upstream_model": at.UpstreamModel,
+			"result": at.Result, "result_text": copy.Results[at.Result],
+			"duration_ms": at.DurationMs, "switched_to": at.SwitchedTo,
+		}
+		if at.Result == "fail" {
+			text := copy.Errors[at.ErrorCode]
+			if text.Reason == "" {
+				text = copy.Errors["default"]
+			}
+			item["reason"] = text.Reason
+			item["advice"] = text.Advice
+		}
+		attempts = append(attempts, item)
+	}
+	out := map[string]any{
 		"request_id": row.RequestID,
 		"status":     row.Status,
 		"stages":     stages,
-	})
+		"attempts":   attempts,
+		"latency":    row.Latency,
+	}
+	if row.Stream != nil {
+		out["stream"] = row.Stream
+	}
+	if requestRole(r) == "admin" && row.UpstreamError != "" {
+		out["upstream_error_summary"] = redactUpstream(row.UpstreamError)
+	}
+	writeData(w, http.StatusOK, out)
+}
+
+func statusText(status string) string {
+	if status == "success" {
+		return "成功"
+	}
+	return "失败"
 }

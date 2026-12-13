@@ -172,6 +172,8 @@ func TestFailoverBeforeFirstByte(t *testing.T) {
 	in.Routes[1].BaseURL = good.URL
 	in.Routes[1].ProviderID = 2
 	in.Routes[1].ProviderName = "backup"
+	var attempts []AttemptTrace
+	in.OnAttempt = func(item AttemptTrace) { attempts = append(attempts, item) }
 	out := New(nil, nil, time.Hour).Serve(in)
 	if out.ErrorCode != "" || second.Load() != 1 || out.RetryCount != 1 || out.Provider != "backup" {
 		t.Fatalf("%+v second=%d body=%s", out, second.Load(), rec.Body.String())
@@ -181,6 +183,9 @@ func TestFailoverBeforeFirstByte(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"content":"ok"`) {
 		t.Fatal(rec.Body.String())
+	}
+	if len(attempts) != 2 || attempts[0].ErrorCode == "" || attempts[0].SwitchedTo != "backup" || attempts[1].Provider != "backup" || attempts[1].ErrorCode != "" {
+		t.Fatalf("attempts %+v", attempts)
 	}
 }
 

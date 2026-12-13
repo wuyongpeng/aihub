@@ -94,6 +94,7 @@ export default function Overview() {
   const [range, setRange] = useState("7d");
   const [data, setData] = useState(null);
   const [limits, setLimits] = useState(null);
+  const [trend, setTrend] = useState(null);
   const [accountID, setAccountID] = useState();
   const [err, setErr] = useState("");
 
@@ -116,6 +117,12 @@ export default function Overview() {
     return () => { stop = true; clearInterval(timer); };
   }, [accountID]);
 
+  useEffect(() => {
+    api("/cost-trend", { query: { account_id: accountID } })
+      .then(setTrend)
+      .catch(() => setTrend({ items: [] }));
+  }, [accountID]);
+
   const s = data?.summary || {};
   return (
     <div className="page">
@@ -131,6 +138,25 @@ export default function Overview() {
       </div>
       {err ? <Alert type="error" showIcon message={err} /> : null}
       <LimitCards data={limits} accountID={accountID} onAccount={setAccountID} />
+      <div className="panel">
+        <h3>费用趋势</h3>
+        {(trend?.items || []).length ? (
+          <div className="trend-chart">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={(trend.items || []).map((row) => ({ ...row, limit: trend.tpd_limit || null }))} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="day" />
+                <YAxis />
+                <Tooltip />
+                <Legend />
+                <Line type="linear" dataKey="tokens" name="Token" stroke="#1f6f64" dot={false} />
+                <Line type="linear" dataKey="cost" name="费用" stroke="#3d6f9e" dot={false} />
+                {trend.tpd_limit ? <Line type="linear" dataKey="limit" name="今日 Token 上限" stroke="#c48a1a" dot={false} /> : null}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        ) : <p className="hint">暂无数据</p>}
+      </div>
       <div className="stat-grid">
         <div className="stat"><div className="k">调用量</div><div className="v">{num(s.requests)}</div></div>
         <div className="stat"><div className="k">Token</div><div className="v">{num(s.total_tokens)}</div></div>

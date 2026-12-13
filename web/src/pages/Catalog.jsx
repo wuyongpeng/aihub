@@ -219,6 +219,14 @@ export default function Catalog() {
             {detail.cached_input_price !== undefined ? <p>缓存价格：{priceText(detail.cached_input_price, detail.currency)} / 百万 token</p> : null}
             {detail.reasoning_price !== undefined ? <p>推理价格：{priceText(detail.reasoning_price, detail.currency)} / 百万 token</p> : null}
             <p>支持的接口：{(detail.endpoints || []).map((name) => endpointLabel[name] || name).join("、") || "—"}</p>
+            {(detail.provider_prices || []).length ? (
+              <div>
+                <p>各供应商当前对外价格</p>
+                {(detail.provider_prices || []).map((row) => (
+                  <p key={row.provider}>{row.provider}：输入 {priceText(row.input_price, row.currency)}，输出 {priceText(row.output_price, row.currency)} / 百万 token</p>
+                ))}
+              </div>
+            ) : <p className="hint">暂无数据</p>}
             {(detail.endpoints || []).map((name) => (
               <div key={name} className="panel">
                 <h3>{endpointLabel[name] || name}</h3>

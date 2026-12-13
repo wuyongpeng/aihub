@@ -19,7 +19,11 @@ type TraceRow struct {
 	ErrorCode     string
 	Provider      string
 	UpstreamModel string
+	UpstreamError string
 	Stages        []usage.Stage
+	Attempts      []usage.Attempt
+	Latency       usage.LatencySplit
+	Stream        *usage.StreamRhythm
 	CreatedAt     time.Time
 }
 
@@ -28,7 +32,10 @@ func (s *PG) InsertTraces(ctx context.Context, rows []usage.Record) error {
 		if row.Trace == nil || row.Trace.RequestID == "" {
 			continue
 		}
-		raw, err := json.Marshal(row.Trace.Stages)
+		raw, err := json.Marshal(map[string]any{
+			"stages": row.Trace.Stages, "attempts": row.Trace.Attempts, "latency": row.Trace.Latency,
+			"stream": row.Trace.Stream, "upstream_error": row.Trace.UpstreamError,
+		})
 		if err != nil {
 			return err
 		}
@@ -65,8 +72,26 @@ func (s *PG) GetTrace(ctx context.Context, requestID string) (TraceRow, error) {
 	if err != nil {
 		return TraceRow{}, err
 	}
-	if err := json.Unmarshal(raw, &row.Stages); err != nil {
+	if len(raw) > 0 && raw[0] == '[' {
+		if err := json.Unmarshal(raw, &row.Stages); err != nil {
+			return TraceRow{}, err
+		}
+		return row, nil
+	}
+	var doc struct {
+		Stages        []usage.Stage       `json:"stages"`
+		Attempts      []usage.Attempt     `json:"attempts"`
+		Latency       usage.LatencySplit  `json:"latency"`
+		Stream        *usage.StreamRhythm `json:"stream"`
+		UpstreamError string              `json:"upstream_error"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
 		return TraceRow{}, err
 	}
+	row.Stages = doc.Stages
+	row.Attempts = doc.Attempts
+	row.Latency = doc.Latency
+	row.Stream = doc.Stream
+	row.UpstreamError = doc.UpstreamError
 	return row, nil
 }

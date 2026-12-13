@@ -106,10 +106,12 @@ export default function Users() {
             { title: "时间", dataIndex: "created_at", render: when },
             { title: "协议", dataIndex: "protocol" },
             { title: "模型", dataIndex: "model_alias" },
-            { title: "状态", dataIndex: "status" },
+            { title: "状态", dataIndex: "status", render: (v) => (v === "success" ? "成功" : "失败") },
+            { title: "耗时", dataIndex: "total_duration_ms", render: (v) => (v == null ? "—" : `${v} 毫秒`) },
             { title: "Token", dataIndex: "total_tokens", render: num },
             { title: "费用", dataIndex: "cost", render: money },
-            { title: "错误", dataIndex: "error_code", render: (v) => v || "—" },
+            { title: "供应商", dataIndex: "provider", render: (v) => v || "—" },
+            { title: "上游模型", dataIndex: "upstream_model", render: (v) => v ? <span title={v}>{v.length > 18 ? v.slice(0, 18) + "…" : v}</span> : "—" },
           ]}
         />
         <Button style={{ marginTop: 8 }} onClick={() => setSession(null)}>关闭</Button>

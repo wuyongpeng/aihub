@@ -70,6 +70,17 @@ type Input struct {
 	OnConnectEnd   func(ok bool, code string)
 	OnFirstByte    func(ok bool, code string)
 	OnStreamEnd    func(ok bool, code string)
+	OnAttempt      func(AttemptTrace)
+}
+
+// AttemptTrace 记录一次上游尝试的结果，不含请求或响应正文。
+type AttemptTrace struct {
+	Provider      string
+	UpstreamModel string
+	ErrorCode     string
+	ErrorMessage  string
+	Duration      time.Duration
+	SwitchedTo    string
 }
 
 type Output struct {
@@ -94,6 +105,7 @@ type Output struct {
 	HasFirstContent    bool
 	ChunkGapAvg        time.Duration
 	ChunkGapMax        time.Duration
+	ChunkGapsMs        []int64
 	FinishReason       string
 	ClientDisconnected bool
 	Stream             bool
@@ -221,21 +233,33 @@ func (p *Proxy) Serve(in Input) Output {
 		}
 		if !allowed {
 			last = Output{
-				ErrorCode:    apierr.ProviderCircuitOpen,
-				ErrorMessage: "provider circuit is open: " + plan.Route.ProviderName,
-				Provider:     plan.Route.ProviderName,
-				ProviderID:   plan.Route.ProviderID,
-				Stream:       stream,
+				ErrorCode:     apierr.ProviderCircuitOpen,
+				ErrorMessage:  "provider circuit is open: " + plan.Route.ProviderName,
+				Provider:      plan.Route.ProviderName,
+				ProviderID:    plan.Route.ProviderID,
+				UpstreamModel: plan.Route.UpstreamModel,
+				Stream:        stream,
 			}
+			switched := ""
+			if i < len(plans)-1 {
+				switched = plans[i+1].Route.ProviderName
+			}
+			noteAttempt(in, plan, last, switched)
 			continue
 		}
 		tried++
+		startedAttempt := time.Now()
 		out := p.attempt(in, plan, stream)
 		out.RetryCount = tried - 1
 		out.Provider = plan.Route.ProviderName
 		out.ProviderID = plan.Route.ProviderID
 		out.UpstreamModel = plan.Route.UpstreamModel
 		out.Stream = stream
+		switched := ""
+		if out.ErrorCode != "" && !out.Written && out.Retryable && i < len(plans)-1 {
+			switched = plans[i+1].Route.ProviderName
+		}
+		noteAttemptSince(in, plan, out, switched, startedAttempt)
 		if out.ErrorCode == "" {
 			if p.breaker != nil {
 				p.breaker.Success(context.Background(), plan.Route.ProviderID)
@@ -266,6 +290,20 @@ func (p *Proxy) Serve(in Input) Output {
 		last.RetryCount = tried - 1
 	}
 	return p.finishClient(in, last)
+}
+
+func noteAttempt(in Input, plan Plan, out Output, switched string) {
+	noteAttemptSince(in, plan, out, switched, time.Now())
+}
+
+func noteAttemptSince(in Input, plan Plan, out Output, switched string, started time.Time) {
+	if in.OnAttempt == nil {
+		return
+	}
+	in.OnAttempt(AttemptTrace{
+		Provider: plan.Route.ProviderName, UpstreamModel: plan.Route.UpstreamModel,
+		ErrorCode: out.ErrorCode, ErrorMessage: out.ErrorMessage, Duration: time.Since(started), SwitchedTo: switched,
+	})
 }
 
 func isProviderFault(code string) bool {

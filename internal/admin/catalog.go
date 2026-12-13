@@ -121,6 +121,18 @@ func (a *API) catalogModels(w http.ResponseWriter, r *http.Request) {
 		if token != nil {
 			item["available_for_token"] = tokenCanCall(*token, row, now)
 		}
+		providers, err := a.store.CatalogProviders(r.Context(), row.ID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		prices := make([]map[string]any, 0, len(providers))
+		for _, name := range providers {
+			prices = append(prices, map[string]any{
+				"provider": name, "input_price": price.input, "output_price": price.output, "currency": price.currency,
+			})
+		}
+		item["provider_prices"] = prices
 		filtered = append(filtered, item)
 	}
 

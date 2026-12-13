@@ -93,6 +93,7 @@ func main() {
 		return rdb.Ping(ctx).Err()
 	}, gw)
 	adm.SetObserve(lim, admLimits.RemainGreen, admLimits.RemainYellow, "trace_messages.yaml")
+	adm.SetBreaker(br)
 
 	r := chi.NewRouter()
 	gw.Routes(r)

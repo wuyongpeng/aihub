@@ -437,6 +437,14 @@ func summarizeGaps(out *Output, gaps []time.Duration) {
 	}
 	out.ChunkGapAvg = sum / time.Duration(len(gaps))
 	out.ChunkGapMax = max
+	limit := len(gaps)
+	if limit > 200 {
+		limit = 200
+	}
+	out.ChunkGapsMs = make([]int64, 0, limit)
+	for _, g := range gaps[:limit] {
+		out.ChunkGapsMs = append(out.ChunkGapsMs, g.Milliseconds())
+	}
 }
 
 func writeToClient(w http.ResponseWriter, reqID string, b []byte, out *Output, started time.Time, stream bool) error {

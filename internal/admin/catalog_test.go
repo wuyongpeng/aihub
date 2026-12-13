@@ -98,7 +98,7 @@ func TestCatalogHidesUpstreamFields(t *testing.T) {
 	}
 	for _, key := range catalogJSONKeys(raw) {
 		switch key {
-		case "provider", "provider_id", "provider_slug", "upstream_model", "cost", "input_cost", "output_cost", "priority", "routes":
+		case "provider_id", "provider_slug", "upstream_model", "cost", "input_cost", "output_cost", "priority", "routes":
 			t.Fatalf("leaked key %s in %s", key, raw)
 		}
 	}
@@ -122,6 +122,14 @@ func TestCatalogHidesUpstreamFields(t *testing.T) {
 	}
 	if wrap.Data.Items[0]["status"] != "available" {
 		t.Fatalf("status %#v", wrap.Data.Items[0])
+	}
+	prices, _ := wrap.Data.Items[0]["provider_prices"].([]any)
+	if len(prices) != 1 {
+		t.Fatalf("provider prices %#v", wrap.Data.Items[0]["provider_prices"])
+	}
+	priceRow := prices[0].(map[string]any)
+	if priceRow["input_price"] != float64(1) || priceRow["output_price"] != float64(2) {
+		t.Fatalf("price %#v", priceRow)
 	}
 
 	all := rawCall(t, ts, userCookie, http.MethodGet, "/catalog/models?status=all&q="+modelName, nil)

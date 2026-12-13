@@ -71,6 +71,21 @@ paths:
       summary: 当前管理员
       responses:
         "200": {description: 用户名}
+  /provider-health:
+    get:
+      summary: 供应商健康
+      parameters:
+        - in: query
+          name: window
+          schema: {type: string, enum: [24h, 1h]}
+      responses:
+        "200": {description: 供应商名称、熔断状态、错误率和首包序列}
+  /cost-trend:
+    get:
+      summary: 费用趋势
+      responses:
+        "200": {description: 按天的 Token、费用和当前 TPD 上限}
+        "404": {description: 账号不存在或不属于当前用户, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /rate-limits:
     get:
       summary: 限流状态

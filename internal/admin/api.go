@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"aihub/internal/auth"
+	"aihub/internal/breaker"
 	"aihub/internal/gateway"
 	"aihub/internal/ratelimit"
 	"aihub/internal/store"
@@ -36,6 +37,7 @@ type API struct {
 	remainGreen   float64
 	remainYellow  float64
 	traceCopy     traceMessages
+	breaker       *breaker.Breaker
 }
 
 type traceCopyItem struct {
@@ -67,6 +69,8 @@ func (a *API) Routes(r chi.Router) {
 		r.Get("/overview", a.overview)
 		r.Get("/rate-limits", a.rateLimits)
 		r.Get("/traces/{request_id}", a.getTrace)
+		r.Get("/provider-health", a.providerHealth)
+		r.Get("/cost-trend", a.costTrend)
 		r.Get("/accounts", a.listAccounts)
 		r.Put("/accounts/{id}", a.updateAccount)
 		r.Get("/tokens", a.listAllTokens)
@@ -316,9 +320,33 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request) {
 		}
 		userID = &n
 	}
+	if requestRole(r) == "user" {
+		self, err := a.store.AccountID(r.Context(), requestUser(r))
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if userID != nil && *userID != self {
+			writeErr(w, 404, "not found")
+			return
+		}
+		userID = &self
+	}
 	items, err := a.store.ListEndUsers(r.Context(), userID, r.URL.Query().Get("q"))
 	if err != nil {
 		writeErr(w, 500, err.Error())
+		return
+	}
+	if requestRole(r) == "user" {
+		safe := make([]map[string]any, 0, len(items))
+		for _, row := range items {
+			safe = append(safe, map[string]any{
+				"id": row.ID, "external_user_id": row.ExternalUserID, "requests": row.Requests,
+				"session_count": row.SessionCount, "total_tokens": row.TotalTokens,
+				"first_seen_at": row.FirstSeenAt, "last_seen_at": row.LastSeenAt,
+			})
+		}
+		writeData(w, 200, map[string]any{"items": safe})
 		return
 	}
 	writeData(w, 200, map[string]any{"items": items})
@@ -329,9 +357,25 @@ func (a *API) listSessions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	okOwner, err := a.ownEndUser(r, id)
+	if err != nil || !okOwner {
+		writeErr(w, 404, "not found")
+		return
+	}
 	items, err := a.store.ListSessions(r.Context(), id)
 	if err != nil {
 		writeErr(w, 500, err.Error())
+		return
+	}
+	if requestRole(r) == "user" {
+		safe := make([]map[string]any, 0, len(items))
+		for _, row := range items {
+			safe = append(safe, map[string]any{
+				"id": row.ID, "external_session_id": row.ExternalSessionID,
+				"requests": row.Requests, "total_tokens": row.TotalTokens, "last_seen_at": row.LastSeenAt,
+			})
+		}
+		writeData(w, 200, map[string]any{"items": safe})
 		return
 	}
 	writeData(w, 200, map[string]any{"items": items})
@@ -344,18 +388,46 @@ func (a *API) sessionRecords(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, err := a.store.GetSession(r.Context(), id)
 	if err != nil {
-		writeStoreErr(w, err)
+		writeErr(w, 404, "not found")
 		return
 	}
-	f := usageFilter(r)
-	f.UserID = &sess.UserID
-	f.SessionID = sess.ExternalSessionID
-	items, total, err := a.store.ListUsage(r.Context(), f)
+	if requestRole(r) == "user" {
+		self, err := a.store.AccountID(r.Context(), requestUser(r))
+		if err != nil || sess.UserID != self {
+			writeErr(w, 404, "not found")
+			return
+		}
+	}
+	items, err := a.store.ListSessionUsage(r.Context(), sess.UserID, sess.ExternalSessionID)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeData(w, 200, map[string]any{"items": items, "total": total, "session": sess})
+	if requestRole(r) == "user" {
+		safe := make([]map[string]any, 0, len(items))
+		for _, row := range items {
+			item := map[string]any{
+				"id": row.ID, "request_id": row.RequestID, "created_at": row.CreatedAt,
+				"status": row.Status, "status_text": statusText(row.Status),
+				"total_tokens": row.TotalTokens, "model_alias": row.ModelAlias,
+			}
+			if row.TotalDurationMs != nil {
+				item["duration_ms"] = *row.TotalDurationMs
+			}
+			if row.Provider != nil {
+				item["provider"] = *row.Provider
+			}
+			if row.UpstreamModel != nil {
+				item["upstream_model"] = *row.UpstreamModel
+			}
+			safe = append(safe, item)
+		}
+		writeData(w, 200, map[string]any{"items": safe, "total": len(safe), "session": map[string]any{
+			"id": sess.ID, "external_session_id": sess.ExternalSessionID,
+		}})
+		return
+	}
+	writeData(w, 200, map[string]any{"items": items, "total": len(items), "session": sess})
 }
 
 func (a *API) listProviders(w http.ResponseWriter, r *http.Request) {

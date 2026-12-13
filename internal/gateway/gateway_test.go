@@ -107,6 +107,9 @@ func TestGatewaySuccessRecordsUsage(t *testing.T) {
 	if rec.InputTokens == nil || *rec.InputTokens != 10 || rec.Cost == nil || *rec.Cost == 0 {
 		t.Fatalf("usage/cost %+v", rec)
 	}
+	if rec.Trace == nil || len(rec.Trace.Attempts) != 1 || rec.Trace.Attempts[0].Provider != "mock" {
+		t.Fatalf("trace %+v", rec.Trace)
+	}
 	// 10 * 2 + 4 * 8 = 52 per million
 	want := (10*2 + 4*8) / 1_000_000.0
 	if *rec.Cost != want {
@@ -458,6 +461,62 @@ func TestTPDExceededKeepsProtocolErrorAndTraceHeader(t *testing.T) {
 	errObj, _ := payload["error"].(map[string]any)
 	if _, ok := errObj["trace"]; ok {
 		t.Fatalf("error body gained a field: %s", body)
+	}
+}
+
+func TestTraceRecordingTTFT(t *testing.T) {
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		time.Sleep(2 * time.Millisecond)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"b\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	})
+	onP50, onP95 := measureTTFT(t, up, true)
+	offP50, offP95 := measureTTFT(t, up, false)
+	t.Logf("trace on p50=%s p95=%s; trace off p50=%s p95=%s; p95 delta=%s", onP50, onP95, offP50, offP95, onP95-offP95)
+}
+
+func measureTTFT(t *testing.T, h http.HandlerFunc, trace bool) (time.Duration, time.Duration) {
+	t.Helper()
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	up := httptest.NewServer(h)
+	t.Cleanup(up.Close)
+	mem := seed(up.URL, 1000, 50)
+	lim := ratelimit.New(rdb, "aigw:", time.Minute, 2*time.Minute, time.Minute, nil)
+	gw := New(mem, lim, breaker.New(rdb, "aigw:", 100, time.Minute, time.Hour, nil), &sink{}, pinger{}, nil, time.Hour, 0, 1<<20, false)
+	gw.SetTrace(trace)
+	r := chi.NewRouter()
+	gw.Routes(r)
+	ts := httptest.NewServer(r)
+	t.Cleanup(ts.Close)
+	const n = 40
+	samples := make([]time.Duration, 0, n)
+	for i := 0; i < n; i++ {
+		start := time.Now()
+		res := post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"model":"eva-chat","stream":true,"messages":[{"role":"user","content":"hi"}]}`, nil)
+		buf := make([]byte, 1)
+		_, _ = res.Body.Read(buf)
+		samples = append(samples, time.Since(start))
+		_, _ = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("status %d", res.StatusCode)
+		}
+	}
+	sortDurations(samples)
+	return samples[len(samples)/2], samples[(len(samples)*95)/100]
+}
+
+func sortDurations(items []time.Duration) {
+	for i := 1; i < len(items); i++ {
+		for j := i; j > 0 && items[j] < items[j-1]; j-- {
+			items[j], items[j-1] = items[j-1], items[j]
+		}
 	}
 }
 

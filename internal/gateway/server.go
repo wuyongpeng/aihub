@@ -41,6 +41,7 @@ type Server struct {
 	cacheTTL    time.Duration
 	limitsTTL   time.Duration
 	forwardMock bool
+	traceOff    bool
 
 	mu     sync.Mutex
 	models map[string]modelCache
@@ -71,6 +72,9 @@ func New(st store.GatewayStore, limiter *ratelimit.Limiter, br *breaker.Breaker,
 		models: map[string]modelCache{}, limits: map[int64]limitCache{},
 	}
 }
+
+// SetTrace 仅用于性能对照。关闭后请求路径不再组装调用链，线上保持开启。
+func (s *Server) SetTrace(on bool) { s.traceOff = !on }
 
 // SetLimitsCache 单独控制限流参数缓存。后台改 RPM/TPM/并发后，最迟在该时间后生效。
 func (s *Server) SetLimitsCache(d time.Duration) {
@@ -140,6 +144,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 	call, _ := r.Context().Value(consoleKey{}).(*consoleCall)
 	stages := usage.NewTraceBuilder()
 	stages.Begin("receive")
+	var attempts []usage.Attempt
+	var gaps []int64
+	var upstreamError string
 
 	rec := usage.Record{
 		RequestID: reqID,
@@ -175,9 +182,12 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		} else {
 			stages.Fail("finish", rec.ErrorCode)
 		}
-		rec.Trace = &usage.TraceDoc{
-			RequestID: reqID, UserID: rec.UserID, TokenID: rec.TokenID, Status: rec.Status, ErrorCode: rec.ErrorCode,
-			Provider: rec.Provider, UpstreamModel: rec.UpstreamModel, Stages: stages.Stages(), CreatedAt: started,
+		if !s.traceOff {
+			rec.Trace = &usage.TraceDoc{
+				RequestID: reqID, UserID: rec.UserID, TokenID: rec.TokenID, Status: rec.Status, ErrorCode: rec.ErrorCode,
+				Provider: rec.Provider, UpstreamModel: rec.UpstreamModel, Stages: stages.Stages(), CreatedAt: started,
+				Attempts: attempts, Latency: splitLatency(rec), Stream: streamRhythm(rec, gaps), UpstreamError: upstreamError,
+			}
 		}
 		if s.usage != nil {
 			s.usage.Enqueue(rec)
@@ -416,6 +426,19 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			}
 			stages.Fail("stream", code)
 		},
+		OnAttempt: func(item proxy.AttemptTrace) {
+			result := "pass"
+			if item.ErrorCode != "" {
+				result = "fail"
+			}
+			attempts = append(attempts, usage.Attempt{
+				Provider: item.Provider, UpstreamModel: item.UpstreamModel, ErrorCode: item.ErrorCode,
+				ErrorMessage: item.ErrorMessage, DurationMs: item.Duration.Milliseconds(), SwitchedTo: item.SwitchedTo, Result: result,
+			})
+			if item.ErrorMessage != "" {
+				upstreamError = item.ErrorMessage
+			}
+		},
 	})
 	if out.ErrorCode == apierr.ProviderCircuitOpen || (out.ErrorCode != "" && out.Provider == "" && !out.HasUpstreamTTFT) {
 		if out.ErrorCode == apierr.ProviderCircuitOpen || out.ErrorCode == apierr.ProtocolConversionUnsupported || out.ErrorCode == apierr.InvalidRequest {
@@ -424,6 +447,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 	} else if out.ErrorCode == "" || out.Provider != "" {
 		stages.Pass("route")
 	}
+	gaps = out.ChunkGapsMs
 	fillRecord(&rec, out, priceAfter(r.Context(), s, ordered, out, price))
 	rec.RequestedModel = modelName
 	if hit := hitRoute(ordered, out); hit != nil {
@@ -444,6 +468,43 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			lease.SetActual(n)
 		}
 	}
+}
+
+func splitLatency(rec usage.Record) usage.LatencySplit {
+	var out usage.LatencySplit
+	if rec.UpstreamTTFTMs != nil {
+		out.UpstreamMs = *rec.UpstreamTTFTMs
+	}
+	if rec.GatewayTTFTMs != nil && rec.UpstreamTTFTMs != nil && *rec.GatewayTTFTMs > *rec.UpstreamTTFTMs {
+		out.GatewayMs = *rec.GatewayTTFTMs - *rec.UpstreamTTFTMs
+	}
+	if rec.IsStream && rec.GatewayTTFTMs != nil && rec.TotalDurationMs > *rec.GatewayTTFTMs {
+		out.StreamMs = rec.TotalDurationMs - *rec.GatewayTTFTMs
+	}
+	return out
+}
+
+func streamRhythm(rec usage.Record, gaps []int64) *usage.StreamRhythm {
+	if !rec.IsStream {
+		return nil
+	}
+	rhythm := &usage.StreamRhythm{GapsMs: gaps}
+	if rhythm.GapsMs == nil {
+		rhythm.GapsMs = []int64{}
+	}
+	if len(rhythm.GapsMs) > 200 {
+		rhythm.GapsMs = rhythm.GapsMs[:200]
+	}
+	if rec.UpstreamTTFTMs != nil {
+		rhythm.FirstByteMs = *rec.UpstreamTTFTMs
+	}
+	if rec.ChunkGapAvgMs != nil {
+		rhythm.GapAvgMs = *rec.ChunkGapAvgMs
+	}
+	if rec.ChunkGapMaxMs != nil {
+		rhythm.GapMaxMs = *rec.ChunkGapMaxMs
+	}
+	return rhythm
 }
 
 func (s *Server) fail(w http.ResponseWriter, rec *usage.Record, protocol, code, msg, reqID string) {
