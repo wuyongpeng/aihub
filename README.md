@@ -123,7 +123,7 @@ TPM 在请求前按正文长度估算预占（rune 数 / 4，至少 1）。请�
 
 ## 启动
 
-新环境用脚本部署。它不依赖 `make`，启动前会检查 Go、Node、密钥、PostgreSQL、Redis 和端口。
+新环境用脚本部署。它不依赖 `make`，启动前会检查 Go、Node、密钥、PostgreSQL、Redis 和端口。没有可用的 Redis 时，部署会用 Docker 启动容器 `aihub-redis`。
 
 ```bash
 scripts/deploy.sh --check

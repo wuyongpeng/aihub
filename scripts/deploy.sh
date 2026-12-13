@@ -162,6 +162,7 @@ ok "Node ${node_version}"
 [ -f config.yaml ] || fail "缺少 config.yaml"
 [ -f go.mod ] || fail "当前目录不是项目根目录"
 [ -x scripts/detect-deps.sh ] || fail "缺少 scripts/detect-deps.sh"
+[ -x scripts/ensure-redis.sh ] || fail "缺少 scripts/ensure-redis.sh"
 ok "项目文件齐全"
 
 [ -n "${AIGW_MASTER_KEY:-}" ] || fail "没有设置 AIGW_MASTER_KEY。请先 export，或写入 dev/deploy.env"
@@ -201,7 +202,30 @@ redis_port=${redis_addr##*:}
 if port_open "$redis_host" "$redis_port"; then
 	ok "Redis ${redis_host}:${redis_port}"
 else
-	warn "Redis ${redis_host}:${redis_port} 连不上。网关仍可启动，限流会放行，健康检查为 degraded"
+	ensure_flag=""
+	[ "$MODE" = "check" ] && ensure_flag=--check
+	ensure_out=$(mktemp)
+	ensure_err=$(mktemp)
+	if ! scripts/ensure-redis.sh $ensure_flag >"$ensure_out" 2>"$ensure_err"; then
+		cat "$ensure_err" >&2
+		rm -f "$ensure_out" "$ensure_err"
+		fail "Redis 不可用"
+	fi
+	cat "$ensure_err"
+	eval "$(cat "$ensure_out")"
+	rm -f "$ensure_out" "$ensure_err"
+	if [ -n "${AIGW_REDIS_ADDR:-}" ]; then
+		redis_addr=$AIGW_REDIS_ADDR
+		redis_host=${redis_addr%%:*}
+		redis_port=${redis_addr##*:}
+	fi
+	if port_open "$redis_host" "$redis_port"; then
+		ok "Redis ${redis_host}:${redis_port}"
+	elif [ "$MODE" = "check" ]; then
+		ok "部署时会启动 Redis"
+	else
+		fail "Redis ${redis_host}:${redis_port} 连不上"
+	fi
 fi
 
 listen_addr=${AIGW_HTTP_ADDR:-$(yaml_value server addr)}
