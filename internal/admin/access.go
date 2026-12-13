@@ -7,7 +7,7 @@ import (
 
 // roleAllows 决定普通用户能调用哪些已有接口。
 // 令牌、自己的用量、模型列表和自己的路由策略对普通用户开放。
-// 账号管理、终端用户、模型写入、供应商和审计对普通用户关闭。
+// 用户管理、模型写入、供应商和审计对普通用户关闭。
 func roleAllows(role, method, path string) bool {
 	if role == "" || role == "admin" {
 		return true
@@ -28,7 +28,7 @@ func roleAllows(role, method, path string) bool {
 		return true
 	case p == "/catalog/models" || p == "/gateway-endpoint" || p == "/rate-limits" || strings.HasPrefix(p, "/traces/") || p == "/cost-trend":
 		return method == http.MethodGet
-	case p == "/end-users" || strings.HasPrefix(p, "/end-users/") || strings.HasPrefix(p, "/sessions/"):
+	case p == "/end-users" || strings.HasPrefix(p, "/end-users/") || p == "/sessions" || strings.HasPrefix(p, "/sessions/"):
 		return method == http.MethodGet
 	case p == "/models":
 		return method == http.MethodGet

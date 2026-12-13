@@ -5,7 +5,6 @@ import { api } from "./api";
 import Login from "./pages/Login";
 import Overview from "./pages/Overview";
 import Accounts from "./pages/Accounts";
-import Users from "./pages/Users";
 import Tokens from "./pages/Tokens";
 import Models from "./pages/Models";
 import Providers from "./pages/Providers";
@@ -36,8 +35,7 @@ const adminRegularItems = [
   { key: "/sessions", label: "会话" },
 ];
 const adminItems = [
-  { key: "/accounts", label: "账号" },
-  { key: "/users", label: "终端用户" },
+  { key: "/accounts", label: "用户" },
   { key: "/models", label: "模型" },
   { key: "/providers", label: "供应商" },
   { key: "/routing", label: "路由策略" },
@@ -136,7 +134,7 @@ export default function App() {
           <Route path="playground" element={<Playground />} />
           <Route path="accounts" element={<Accounts />} />
           <Route path="projects" element={<Navigate to="/accounts" replace />} />
-          <Route path="users" element={<Users />} />
+          <Route path="users" element={<Navigate to="/accounts" replace />} />
           <Route path="tokens" element={<Tokens />} />
           <Route path="catalog" element={<Catalog />} />
           <Route path="trace/:request_id" element={<Trace />} />

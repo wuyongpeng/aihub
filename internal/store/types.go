@@ -232,6 +232,7 @@ type SessionRow struct {
 	Requests          int64     `json:"requests"`
 	TotalTokens       int64     `json:"total_tokens"`
 	Cost              float64   `json:"cost"`
+	Username          string    `json:"username,omitempty"`
 }
 
 type UsageRow struct {

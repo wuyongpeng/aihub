@@ -48,11 +48,30 @@ function day(value) {
   return date.toLocaleDateString("zh-CN");
 }
 
-function Mark({ row }) {
-  const letter = (row.author || row.display_name || "?").slice(0, 1);
+const familyLogos = [
+  { key: "deepseek", src: "/logos/deepseek.svg", test: (text) => text.includes("deepseek") },
+  { key: "glm", src: "/logos/glm.png", test: (text) => text.includes("glm") || text.includes("zhipu") || text.includes("chatglm") },
+  { key: "minimax", src: "/logos/minimax.svg", test: (text) => text.includes("minimax") },
+  { key: "kimi", src: "/logos/kimi.svg", test: (text) => text.includes("kimi") || text.includes("moonshot") },
+  { key: "qwen", src: "/logos/qwen.svg", test: (text) => text.includes("qwen") || text.includes("tongyi") },
+  { key: "hy", src: "/logos/hy.png", test: (text) => text.includes("hunyuan") || /(^|[^a-z0-9])hy([0-9-]|$|[^a-z0-9])/.test(text) },
+  { key: "mimo", src: "/logos/mimo.png", test: (text) => text.includes("mimo") || text.includes("xiaomi") },
+  { key: "doubao", src: "/logos/doubao.svg", test: (text) => text.includes("doubao") },
+  { key: "longcat", src: "/logos/longcat.png", test: (text) => text.includes("longcat") || text.includes("meituan") },
+];
+
+function logoOf(row) {
+  const text = [row?.author, row?.public_id, row?.display_name, row?.model_name].filter(Boolean).join(" ").toLowerCase();
+  const hit = familyLogos.find((item) => item.test(text));
+  return hit?.src || row?.logo_url || "";
+}
+
+function Mark({ row, name }) {
+  const src = row ? logoOf(row) : logoOf({ author: name, display_name: name });
+  const letter = (row?.author || row?.display_name || name || "?").slice(0, 1);
   return (
     <div className="plaza-mark">
-      {row.logo_url ? <img src={row.logo_url} alt="" /> : letter}
+      {src ? <img src={src} alt="" /> : letter}
     </div>
   );
 }
@@ -270,7 +289,7 @@ export default function Catalog() {
       {!rows.length ? <p className="hint">暂无数据</p> : null}
       {view === "group" ? groups.map(([name, items]) => (
         <section className="plaza-group" key={name}>
-          <h2>{name}</h2>
+          <h2><Mark name={name} row={items[0]} />{name}</h2>
           <div className="plaza-grid">
             {items.map((row) => <ModelCard key={row.id} row={row} tokenID={tokenID} onOpen={openDetail} />)}
           </div>
@@ -290,7 +309,7 @@ export default function Catalog() {
           pagination={{ current: page, pageSize, total, onChange: setPage }}
           onRow={(row) => ({ onClick: () => openDetail(row) })}
           columns={[
-            { title: "模型", dataIndex: "display_name" },
+            { title: "模型", dataIndex: "display_name", render: (value, row) => <span className="plaza-name"><Mark row={row} />{value}</span> },
             { title: "对外模型 ID", dataIndex: "public_id" },
             { title: "厂商", dataIndex: "author", render: (value) => value || "未标注厂商" },
             { title: "类型", dataIndex: "category", render: (value) => categoryLabel[value] || "暂无数据" },

@@ -17,8 +17,8 @@ export default function Accounts() {
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>账号</h1>
-          <p>每个登录账号有自己的令牌、用量和限流。同一账号下的令牌共用 RPM、TPM 和并发上限。0 表示不限制。停用后，这个账号的令牌不能再调用。</p>
+          <h1>用户</h1>
+          <p>每个登录用户有自己的令牌、用量和限流。同一用户下的令牌共用 RPM、TPM 和并发上限。0 表示不限制。停用后，这个用户的令牌不能再调用。</p>
         </div>
       </div>
       {err ? <Alert type="error" showIcon message={err} /> : null}
@@ -30,11 +30,10 @@ export default function Accounts() {
         pagination={false}
         tableLayout="fixed"
         columns={[
-          { title: "账号", dataIndex: "username", width: 140 },
+          { title: "用户", dataIndex: "username", width: 140 },
           { title: "角色", dataIndex: "role", width: 80, render: (v) => (v === "admin" ? "管理员" : "普通用户") },
           { title: "状态", dataIndex: "status", width: 80, render: (v) => <StatusTag value={v} /> },
           { title: "令牌", dataIndex: "token_count", width: 70, render: num },
-          { title: "用户", dataIndex: "end_user_count", width: 70, render: num },
           { title: "调用", dataIndex: "requests", width: 90, render: num },
           { title: "Token", dataIndex: "total_tokens", width: 110, render: num },
           { title: "费用", dataIndex: "cost", width: 100, render: money },
@@ -43,7 +42,7 @@ export default function Accounts() {
         ]}
       />
       <Drawer
-        title={editing ? `编辑 ${editing.username}` : "编辑账号"}
+        title={editing ? `编辑 ${editing.username}` : "编辑用户"}
         width={drawerWidth}
         open={!!editing}
         onClose={() => setEditing(null)}

@@ -329,6 +329,38 @@ func (s *PG) ListSessions(ctx context.Context, endUserID int64) ([]SessionRow, e
 	return out, rows.Err()
 }
 
+func (s *PG) ListAccountSessions(ctx context.Context, userID *int64) ([]SessionRow, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT s.id, s.user_id, s.end_user_id, s.external_session_id, s.first_seen_at, s.last_seen_at,
+		       COUNT(u.id), COALESCE(SUM(u.total_tokens),0)::bigint, COALESCE(SUM(u.cost),0)::float8,
+		       COALESCE(a.username, '')
+		FROM sessions s
+		LEFT JOIN admin_users a ON a.id = s.user_id
+		LEFT JOIN usage_records u
+		  ON u.user_id = s.user_id AND u.session_id = s.external_session_id
+		WHERE ($1::bigint IS NULL OR s.user_id=$1)
+		GROUP BY s.id, a.username
+		ORDER BY s.last_seen_at DESC
+		LIMIT 200
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SessionRow
+	for rows.Next() {
+		var row SessionRow
+		if err := rows.Scan(&row.ID, &row.UserID, &row.EndUserID, &row.ExternalSessionID, &row.FirstSeenAt, &row.LastSeenAt, &row.Requests, &row.TotalTokens, &row.Cost, &row.Username); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	if out == nil {
+		out = []SessionRow{}
+	}
+	return out, rows.Err()
+}
+
 func (s *PG) GetSession(ctx context.Context, id int64) (SessionRow, error) {
 	var row SessionRow
 	err := s.pool.QueryRow(ctx, `

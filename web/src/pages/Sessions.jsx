@@ -15,16 +15,16 @@ function duration(row) {
 }
 
 export default function Sessions() {
-  const [users, setUsers] = useState([]);
+  const [admin, setAdmin] = useState(false);
   const [sessions, setSessions] = useState([]);
   const [records, setRecords] = useState([]);
-  const [user, setUser] = useState(null);
   const [session, setSession] = useState(null);
   const [err, setErr] = useState("");
 
   useEffect(() => {
-    api("/end-users")
-      .then((d) => setUsers(d.items || []))
+    api("/me").then((me) => setAdmin(me.role === "admin")).catch(() => {});
+    api("/sessions")
+      .then((d) => setSessions(d.items || []))
       .catch((e) => setErr(e.message));
   }, []);
 
@@ -37,51 +37,28 @@ export default function Sessions() {
         </div>
       </div>
       {err ? <Alert type="error" showIcon message={err} /> : null}
-      {!users.length ? <p className="hint">暂无数据</p> : (
+      {!sessions.length ? <p className="hint">暂无数据</p> : (
         <Table
           className="compact-table"
           size="small"
           rowKey="id"
-          dataSource={users}
+          dataSource={sessions}
           pagination={{ pageSize: 10 }}
           columns={[
-            { title: "用户", dataIndex: "external_user_id", render: (value, row) => (
+            ...(admin ? [{ title: "用户", dataIndex: "username", width: 120, render: (v) => v || "—" }] : []),
+            { title: "会话", dataIndex: "external_session_id", render: (value, row) => (
               <a onClick={async () => {
-                setUser(row);
-                setSessions([]);
-                const d = await api(`/end-users/${row.id}/sessions`);
-                setSessions(d.items || []);
+                const d = await api(`/sessions/${row.id}/records`);
+                setSession(d.session || row);
+                setRecords(d.items || []);
               }}>{value}</a>
             ) },
             { title: "调用", dataIndex: "requests", render: num },
-            { title: "会话", dataIndex: "session_count", render: num },
             { title: "Token", dataIndex: "total_tokens", render: num },
-            { title: "最近调用", dataIndex: "last_seen_at", render: when },
+            { title: "最后活跃", dataIndex: "last_seen_at", render: when },
           ]}
         />
       )}
-      <Drawer title={user?.external_user_id || "会话"} width={680} open={!!user} onClose={() => setUser(null)}>
-        {!sessions.length ? <p className="hint">暂无数据</p> : (
-          <Table
-            size="small"
-            rowKey="id"
-            dataSource={sessions}
-            pagination={false}
-            columns={[
-              { title: "会话", dataIndex: "external_session_id", render: (value, row) => (
-                <a onClick={async () => {
-                  const d = await api(`/sessions/${row.id}/records`);
-                  setSession(d.session || row);
-                  setRecords(d.items || []);
-                }}>{value}</a>
-              ) },
-              { title: "调用", dataIndex: "requests", render: num },
-              { title: "Token", dataIndex: "total_tokens", render: num },
-              { title: "最后活跃", dataIndex: "last_seen_at", render: when },
-            ]}
-          />
-        )}
-      </Drawer>
       <Drawer title={session?.external_session_id || "会话记录"} width={720} open={!!session} onClose={() => setSession(null)}>
         {!records.length ? <p className="hint">暂无数据</p> : (
           <Table

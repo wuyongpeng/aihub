@@ -61,6 +61,7 @@ func (a *API) Routes(r chi.Router) {
 	r.Post("/logout", a.logout)
 	r.Group(func(r chi.Router) {
 		r.Use(a.middleware)
+		r.Use(a.auditCalls)
 		r.Get("/docs", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/admin/api/docs/", http.StatusFound)
 		})
@@ -84,6 +85,7 @@ func (a *API) Routes(r chi.Router) {
 		r.Post("/providers/{id}/test", a.testProvider)
 		r.Get("/end-users", a.listUsers)
 		r.Get("/end-users/{id}/sessions", a.listSessions)
+		r.Get("/sessions", a.listAccountSessions)
 		r.Get("/sessions/{id}/records", a.sessionRecords)
 		r.Get("/providers", a.listProviders)
 		r.Post("/providers", a.createProvider)
@@ -153,6 +155,11 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(cookieName); err == nil {
+		if _, name, _, err := verify(a.secret, c.Value, time.Now()); err == nil {
+			a.auditUser(r, name, "logout", "admin", name, "ok", nil, nil, nil)
+		}
+	}
 	clearCookie(w)
 	writeData(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -346,6 +353,24 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		writeData(w, 200, map[string]any{"items": safe})
+		return
+	}
+	writeData(w, 200, map[string]any{"items": items})
+}
+
+func (a *API) listAccountSessions(w http.ResponseWriter, r *http.Request) {
+	var userID *int64
+	if requestRole(r) == "user" {
+		self, err := a.store.AccountID(r.Context(), requestUser(r))
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		userID = &self
+	}
+	items, err := a.store.ListAccountSessions(r.Context(), userID)
+	if err != nil {
+		writeErr(w, 500, err.Error())
 		return
 	}
 	writeData(w, 200, map[string]any{"items": items})
@@ -941,6 +966,53 @@ func writeData(w http.ResponseWriter, status int, v any) {
 
 func paged(items any, page, size int, total int64) map[string]any {
 	return map[string]any{"items": items, "page": page, "page_size": size, "total": total}
+}
+
+type auditWriter struct {
+	http.ResponseWriter
+	code int
+}
+
+func (w *auditWriter) WriteHeader(code int) {
+	w.code = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *auditWriter) Write(b []byte) (int, error) {
+	if w.code == 0 {
+		w.code = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (a *API) auditCalls(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if i := strings.Index(path, "/admin/api"); i >= 0 {
+			path = path[i+len("/admin/api"):]
+		}
+		skip := path == "/audit-logs" || strings.HasPrefix(path, "/docs")
+		rec := &auditWriter{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+		if skip {
+			return
+		}
+		code := rec.code
+		if code == 0 {
+			code = http.StatusOK
+		}
+		result := "ok"
+		if code >= 400 {
+			result = "error"
+		}
+		action := "api.call"
+		if r.Method != http.MethodGet {
+			action = "api.modify"
+		}
+		a.audit(r, action, "api", path, result, nil, map[string]any{
+			"method": r.Method, "path": path, "status": code,
+		}, nil)
+	})
 }
 
 func (a *API) audit(r *http.Request, action, objectType, objectID, result string, before, after any, opErr error) {
