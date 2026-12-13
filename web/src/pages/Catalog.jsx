@@ -223,7 +223,11 @@ export default function Catalog() {
               <div>
                 <p>各供应商当前对外价格</p>
                 {(detail.provider_prices || []).map((row) => (
-                  <p key={row.provider}>{row.provider}：输入 {priceText(row.input_price, row.currency)}，输出 {priceText(row.output_price, row.currency)} / 百万 token</p>
+                  <p key={row.provider}>
+                    {row.provider}：输入 {priceText(row.input_price, row.currency)}，输出 {priceText(row.output_price, row.currency)} / 百万 token。
+                    {row.requests ? ` 连接${row.state_text || "正常"}，近 24 小时错误率 ${Math.round((row.error_rate || 0) * 1000) / 10}%` : ` 连接${row.state_text || "正常"}，近 24 小时暂无调用`}
+                    {row.avg_ttft_ms != null ? `，平均首包 ${Math.round(row.avg_ttft_ms)} 毫秒` : ""}
+                  </p>
                 ))}
               </div>
             ) : <p className="hint">暂无数据</p>}

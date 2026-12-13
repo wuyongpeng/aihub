@@ -98,33 +98,52 @@ func TestOpsScopeAndAggregates(t *testing.T) {
 	ownerCookie := sign(secret, ownerID, ownerName, "user", time.Now().Add(time.Hour))
 	otherCookie := sign(secret, otherID, otherName, "user", time.Now().Add(time.Hour))
 
-	health := call(t, ts, ownerCookie, http.MethodGet, "/provider-health?window=24h", nil)
-	items, _ := health["items"].([]any)
-	var found map[string]any
-	for _, raw := range items {
-		row := raw.(map[string]any)
-		if row["name"] == providerName {
-			found = row
-		}
+	adminCookie := sign(secret, 1, "admin", "admin", time.Now().Add(time.Hour))
+	modelName := "zz-ops-model-" + stamp
+	model := call(t, ts, adminCookie, http.MethodPost, "/models", map[string]any{
+		"alias": modelName, "display_name": modelName, "status": "disabled", "client_protocols": []string{"chat"},
+		"routes": []map[string]any{{"provider_id": providerID, "upstream_model": "up-model", "priority": 1, "status": "active"}},
+	})
+	modelID := int64(model["id"].(float64))
+	if _, err := pg.Pool().Exec(ctx, `UPDATE usage_records SET model_id=$1, model_alias=$2 WHERE request_id LIKE $3`, modelID, modelName, "zz-ops-"+stamp+"%"); err != nil {
+		t.Fatal(err)
 	}
-	if found == nil {
-		t.Fatalf("provider missing %#v", health)
+	t.Cleanup(func() {
+		_, _ = pg.Pool().Exec(context.Background(), `DELETE FROM models WHERE id=$1`, modelID)
+	})
+	catalog := call(t, ts, ownerCookie, http.MethodGet, "/catalog/models?status=all&q="+modelName, nil)
+	items, _ := catalog["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("catalog %#v", catalog)
 	}
+	prices, _ := items[0].(map[string]any)["provider_prices"].([]any)
+	if len(prices) != 1 {
+		t.Fatalf("prices %#v", items[0])
+	}
+	found := prices[0].(map[string]any)
 	var requests, errors int64
 	if err := pg.Pool().QueryRow(ctx, `
 		SELECT COUNT(*), COUNT(*) FILTER (WHERE status <> 'success')
-		FROM usage_records WHERE provider_id=$1 AND created_at >= now() - interval '24 hours'
-	`, providerID).Scan(&requests, &errors); err != nil {
+		FROM usage_records WHERE model_id=$1 AND provider_id=$2 AND created_at >= now() - interval '24 hours'
+	`, modelID, providerID).Scan(&requests, &errors); err != nil {
 		t.Fatal(err)
 	}
-	if int64(found["requests"].(float64)) != requests || int64(found["errors"].(float64)) != errors {
-		t.Fatalf("health %#v db %d %d", found, requests, errors)
+	if int64(found["requests"].(float64)) != requests {
+		t.Fatalf("quality %#v db %d", found, requests)
 	}
-	rawHealth, _ := json.Marshal(health)
-	for _, key := range []string{"base_url", "upstream_key", "input_cost", "output_cost"} {
+	if requests > 0 && found["error_rate"].(float64) != float64(errors)/float64(requests) {
+		t.Fatalf("error rate %#v db %d/%d", found, errors, requests)
+	}
+	rawHealth, _ := json.Marshal(catalog)
+	for _, key := range []string{"base_url", "upstream_key", "input_cost", "output_cost", "provider_id"} {
 		if containsKey(rawHealth, key) {
-			t.Fatalf("health leaked %s: %s", key, rawHealth)
+			t.Fatalf("catalog leaked %s: %s", key, rawHealth)
 		}
+	}
+	gone := rawCall(t, ts, ownerCookie, http.MethodGet, "/provider-health?window=24h", nil)
+	gone.Body.Close()
+	if gone.StatusCode != http.StatusNotFound && gone.StatusCode != http.StatusForbidden {
+		t.Fatalf("provider health still mounted %d", gone.StatusCode)
 	}
 
 	foreign := rawCall(t, ts, otherCookie, http.MethodGet, "/sessions/"+strconv.FormatInt(sessPK, 10)+"/records", nil)

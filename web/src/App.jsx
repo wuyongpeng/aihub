@@ -13,7 +13,6 @@ import Logs from "./pages/Logs";
 import Playground from "./pages/Playground";
 import Catalog from "./pages/Catalog";
 import Trace from "./pages/Trace";
-import ProviderHealth from "./pages/ProviderHealth";
 import Sessions from "./pages/Sessions";
 import Audit from "./pages/Audit";
 import Routing from "./pages/Routing";
@@ -28,7 +27,6 @@ const userRegularItems = [
   { key: "/routing", label: "路由策略" },
   { key: "/logs", label: "请求日志" },
   { key: "/sessions", label: "会话" },
-  { key: "/provider-health", label: "供应商健康" },
 ];
 const adminRegularItems = [
   { key: "/", label: "概览" },
@@ -36,7 +34,6 @@ const adminRegularItems = [
   { key: "/catalog", label: "模型广场" },
   { key: "/logs", label: "请求日志" },
   { key: "/sessions", label: "会话" },
-  { key: "/provider-health", label: "供应商健康" },
 ];
 const adminItems = [
   { key: "/accounts", label: "账号" },
@@ -143,7 +140,7 @@ export default function App() {
           <Route path="tokens" element={<Tokens />} />
           <Route path="catalog" element={<Catalog />} />
           <Route path="trace/:request_id" element={<Trace />} />
-          <Route path="provider-health" element={<ProviderHealth />} />
+          <Route path="provider-health" element={<Navigate to="/catalog" replace />} />
           <Route path="models" element={<Models />} />
           <Route path="providers" element={<Providers />} />
           <Route path="logs" element={<Logs />} />

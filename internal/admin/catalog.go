@@ -127,10 +127,30 @@ func (a *API) catalogModels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		prices := make([]map[string]any, 0, len(providers))
-		for _, name := range providers {
-			prices = append(prices, map[string]any{
-				"provider": name, "input_price": price.input, "output_price": price.output, "currency": price.currency,
-			})
+		since := now.Add(-24 * time.Hour)
+		for _, provider := range providers {
+			quality, err := a.store.ModelProviderQuality(r.Context(), row.ID, provider.ID, since)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			state := "closed"
+			if a.breaker != nil {
+				if got, err := a.breaker.State(r.Context(), provider.ID); err == nil && got != "" {
+					state = got
+				}
+			}
+			priceRow := map[string]any{
+				"provider": provider.Name, "input_price": price.input, "output_price": price.output, "currency": price.currency,
+				"state_text": stateText(state), "requests": quality.Requests,
+			}
+			if quality.Requests > 0 {
+				priceRow["error_rate"] = float64(quality.Errors) / float64(quality.Requests)
+			}
+			if quality.AvgTTFT != nil {
+				priceRow["avg_ttft_ms"] = *quality.AvgTTFT
+			}
+			prices = append(prices, priceRow)
 		}
 		item["provider_prices"] = prices
 		filtered = append(filtered, item)

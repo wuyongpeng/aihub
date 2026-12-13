@@ -131,6 +131,9 @@ func TestCatalogHidesUpstreamFields(t *testing.T) {
 	if priceRow["input_price"] != float64(1) || priceRow["output_price"] != float64(2) {
 		t.Fatalf("price %#v", priceRow)
 	}
+	if priceRow["state_text"] != "正常" {
+		t.Fatalf("quality %#v", priceRow)
+	}
 
 	all := rawCall(t, ts, userCookie, http.MethodGet, "/catalog/models?status=all&q="+modelName, nil)
 	allRaw, _ := io.ReadAll(all.Body)

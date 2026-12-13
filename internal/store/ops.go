@@ -161,9 +161,20 @@ func (s *PG) ListSessionUsage(ctx context.Context, userID int64, sessionID strin
 	return out, rows.Err()
 }
 
-func (s *PG) CatalogProviders(ctx context.Context, modelID int64) ([]string, error) {
+type CatalogProvider struct {
+	ID   int64
+	Name string
+}
+
+type ProviderQuality struct {
+	Requests int64
+	Errors   int64
+	AvgTTFT  *float64
+}
+
+func (s *PG) CatalogProviders(ctx context.Context, modelID int64) ([]CatalogProvider, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT p.name
+		SELECT DISTINCT p.id, p.name
 		FROM model_routes r
 		JOIN providers p ON p.id = r.provider_id
 		WHERE r.model_id=$1 AND r.status='active' AND p.status='active'
@@ -173,16 +184,28 @@ func (s *PG) CatalogProviders(ctx context.Context, modelID int64) ([]string, err
 		return nil, err
 	}
 	defer rows.Close()
-	var out []string
+	var out []CatalogProvider
 	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
+		var item CatalogProvider
+		if err := rows.Scan(&item.ID, &item.Name); err != nil {
 			return nil, err
 		}
-		out = append(out, name)
+		out = append(out, item)
 	}
 	if out == nil {
-		out = []string{}
+		out = []CatalogProvider{}
 	}
 	return out, rows.Err()
+}
+
+func (s *PG) ModelProviderQuality(ctx context.Context, modelID, providerID int64, since time.Time) (ProviderQuality, error) {
+	var out ProviderQuality
+	err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*),
+		       COUNT(*) FILTER (WHERE status <> 'success'),
+		       AVG(upstream_ttft_ms)::float8
+		FROM usage_records
+		WHERE model_id=$1 AND provider_id=$2 AND created_at >= $3
+	`, modelID, providerID, since).Scan(&out.Requests, &out.Errors, &out.AvgTTFT)
+	return out, err
 }

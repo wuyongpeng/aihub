@@ -29,63 +29,6 @@ func redactUpstream(msg string) string {
 	return strings.TrimSpace(msg)
 }
 
-func (a *API) providerHealth(w http.ResponseWriter, r *http.Request) {
-	window := r.URL.Query().Get("window")
-	if window == "" {
-		window = "24h"
-	}
-	if window != "24h" && window != "1h" {
-		writeErr(w, http.StatusBadRequest, "window must be 24h or 1h")
-		return
-	}
-	providers, err := a.store.ListProviderNames(r.Context())
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	items := make([]map[string]any, 0, len(providers))
-	for _, p := range providers {
-		state := "closed"
-		if a.breaker != nil {
-			if got, err := a.breaker.State(r.Context(), p.ID); err == nil && got != "" {
-				state = got
-			}
-		}
-		series, err := a.store.ProviderSeries(r.Context(), p.ID, window, time.Now())
-		if err != nil {
-			writeErr(w, 500, err.Error())
-			return
-		}
-		var requests, errors int64
-		var ttftSum float64
-		var ttftN int
-		points := make([]map[string]any, 0, len(series))
-		for _, row := range series {
-			requests += row.Requests
-			errors += row.Errors
-			point := map[string]any{"bucket": row.Bucket, "requests": row.Requests, "errors": row.Errors, "error_rate": row.ErrorRate}
-			if row.AvgTTFT != nil {
-				point["avg_ttft_ms"] = *row.AvgTTFT
-				ttftSum += *row.AvgTTFT
-				ttftN++
-			}
-			points = append(points, point)
-		}
-		item := map[string]any{
-			"id": p.ID, "name": p.Name, "state": state, "state_text": stateText(state),
-			"requests": requests, "errors": errors, "series": points,
-		}
-		if requests > 0 {
-			item["error_rate"] = float64(errors) / float64(requests)
-		}
-		if ttftN > 0 {
-			item["avg_ttft_ms"] = ttftSum / float64(ttftN)
-		}
-		items = append(items, item)
-	}
-	writeData(w, 200, map[string]any{"window": window, "items": items})
-}
-
 func stateText(state string) string {
 	switch state {
 	case "open":

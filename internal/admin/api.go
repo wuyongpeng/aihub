@@ -69,7 +69,6 @@ func (a *API) Routes(r chi.Router) {
 		r.Get("/overview", a.overview)
 		r.Get("/rate-limits", a.rateLimits)
 		r.Get("/traces/{request_id}", a.getTrace)
-		r.Get("/provider-health", a.providerHealth)
 		r.Get("/cost-trend", a.costTrend)
 		r.Get("/accounts", a.listAccounts)
 		r.Put("/accounts/{id}", a.updateAccount)

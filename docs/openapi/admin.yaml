@@ -71,15 +71,6 @@ paths:
       summary: 当前管理员
       responses:
         "200": {description: 用户名}
-  /provider-health:
-    get:
-      summary: 供应商健康
-      parameters:
-        - in: query
-          name: window
-          schema: {type: string, enum: [24h, 1h]}
-      responses:
-        "200": {description: 供应商名称、熔断状态、错误率和首包序列}
   /cost-trend:
     get:
       summary: 费用趋势
@@ -245,7 +236,7 @@ paths:
   /catalog/models:
     get:
       summary: 模型广场
-      description: 只读目录。响应不含供应商、上游模型、成本和路由优先级。
+      description: 只读目录。详情可含供应商名称、当前对外价格和该模型近 24 小时的连接状态、错误率与平均首包。响应不含供应商编号、上游模型、采购成本和路由优先级。
       parameters:
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PageSize"
