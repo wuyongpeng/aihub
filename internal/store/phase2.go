@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (s *PG) attachProjectStats(ctx context.Context, items []Project) error {
+func (s *PG) attachAccountStats(ctx context.Context, items []Account) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -18,14 +18,14 @@ func (s *PG) attachProjectStats(ctx context.Context, items []Project) error {
 		ids[i] = items[i].ID
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.id,
-		       (SELECT COUNT(*) FROM tokens t WHERE t.project_id = p.id),
-		       (SELECT COUNT(*) FROM end_users e WHERE e.project_id = p.id),
-		       (SELECT COUNT(*) FROM usage_records u WHERE u.project_id = p.id),
-		       (SELECT COALESCE(SUM(total_tokens), 0) FROM usage_records u WHERE u.project_id = p.id),
-		       (SELECT COALESCE(SUM(cost), 0) FROM usage_records u WHERE u.project_id = p.id)
-		FROM projects p
-		WHERE p.id = ANY($1)
+		SELECT a.id,
+		       (SELECT COUNT(*) FROM tokens t WHERE t.user_id = a.id),
+		       (SELECT COUNT(*) FROM end_users e WHERE e.user_id = a.id),
+		       (SELECT COUNT(*) FROM usage_records u WHERE u.user_id = a.id),
+		       (SELECT COALESCE(SUM(total_tokens), 0) FROM usage_records u WHERE u.user_id = a.id),
+		       (SELECT COALESCE(SUM(cost), 0) FROM usage_records u WHERE u.user_id = a.id)
+		FROM admin_users a
+		WHERE a.id = ANY($1)
 	`, ids)
 	if err != nil {
 		return err
@@ -58,11 +58,11 @@ func (s *PG) attachProjectStats(ctx context.Context, items []Project) error {
 	return nil
 }
 
-const tokenCols = `t.id, t.project_id, COALESCE(p.name,''), t.key_prefix, t.name, t.status, t.created_at, t.revoked_at, t.expires_at, t.model_scope_mode, t.allowed_models, t.last_used_at`
+const tokenCols = `t.id, t.user_id, COALESCE(a.username,''), t.key_prefix, t.name, t.status, t.created_at, t.revoked_at, t.expires_at, t.model_scope_mode, t.allowed_models, t.last_used_at`
 
 func scanToken(row pgx.Row) (Token, error) {
 	var k Token
-	err := row.Scan(&k.ID, &k.ProjectID, &k.ProjectName, &k.Prefix, &k.Name, &k.Status, &k.CreatedAt, &k.RevokedAt, &k.ExpiresAt, &k.ModelScopeMode, &k.AllowedModels, &k.LastUsedAt)
+	err := row.Scan(&k.ID, &k.UserID, &k.Username, &k.Prefix, &k.Name, &k.Status, &k.CreatedAt, &k.RevokedAt, &k.ExpiresAt, &k.ModelScopeMode, &k.AllowedModels, &k.LastUsedAt)
 	if k.AllowedModels == nil {
 		k.AllowedModels = []string{}
 	}
@@ -72,14 +72,14 @@ func scanToken(row pgx.Row) (Token, error) {
 	return k, err
 }
 
-func (s *PG) ListTokensFiltered(ctx context.Context, projectID *int64, status string) ([]Token, error) {
+func (s *PG) ListTokensFiltered(ctx context.Context, userID *int64, status string) ([]Token, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+tokenCols+`
-		FROM tokens t JOIN projects p ON p.id = t.project_id
-		WHERE ($1::bigint IS NULL OR t.project_id = $1)
+		FROM tokens t JOIN admin_users a ON a.id = t.user_id
+		WHERE ($1::bigint IS NULL OR t.user_id = $1)
 		  AND ($2 = '' OR t.status = $2)
 		ORDER BY t.id DESC
-	`, projectID, status)
+	`, userID, status)
 	if err != nil {
 		return nil, err
 	}
@@ -99,14 +99,14 @@ func (s *PG) ListTokensFiltered(ctx context.Context, projectID *int64, status st
 }
 
 func (s *PG) GetToken(ctx context.Context, id int64) (Token, error) {
-	k, err := scanToken(s.pool.QueryRow(ctx, `SELECT `+tokenCols+` FROM tokens t JOIN projects p ON p.id = t.project_id WHERE t.id=$1`, id))
+	k, err := scanToken(s.pool.QueryRow(ctx, `SELECT `+tokenCols+` FROM tokens t JOIN admin_users a ON a.id = t.user_id WHERE t.id=$1`, id))
 	if err == pgx.ErrNoRows {
 		return Token{}, ErrNotFound
 	}
 	return k, err
 }
 
-func (s *PG) InsertTokenFull(ctx context.Context, projectID int64, name, prefix, hash, mode string, allowed []string, expires *time.Time) (Token, error) {
+func (s *PG) InsertTokenFull(ctx context.Context, userID int64, name, prefix, hash, mode string, allowed []string, expires *time.Time) (Token, error) {
 	if mode == "" {
 		mode = "all"
 	}
@@ -115,10 +115,10 @@ func (s *PG) InsertTokenFull(ctx context.Context, projectID int64, name, prefix,
 	}
 	var id int64
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO tokens (project_id, key_hash, key_prefix, name, model_scope_mode, allowed_models, expires_at)
+		INSERT INTO tokens (user_id, key_hash, key_prefix, name, model_scope_mode, allowed_models, expires_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7)
 		RETURNING id
-	`, projectID, hash, prefix, name, mode, allowed, expires).Scan(&id)
+	`, userID, hash, prefix, name, mode, allowed, expires).Scan(&id)
 	if err != nil {
 		return Token{}, err
 	}
@@ -288,7 +288,7 @@ func (s *PG) ListModelEndpoints(ctx context.Context, modelID *int64, limit, offs
 	return out, total, rows.Err()
 }
 
-func (s *PG) finishOverview(ctx context.Context, out Overview, from, to time.Time, label string) (Overview, error) {
+func (s *PG) finishOverview(ctx context.Context, out Overview, from, to time.Time, label string, userID *int64) (Overview, error) {
 	out.Trend = []TrendPoint{}
 	unit := "day"
 	if label == "today" {
@@ -299,9 +299,10 @@ func (s *PG) finishOverview(ctx context.Context, out Overview, from, to time.Tim
 		       COUNT(*) FILTER (WHERE status = 'error')
 		FROM usage_records
 		WHERE created_at >= $1 AND created_at < $2
+		  AND ($4::bigint IS NULL OR user_id = $4)
 		GROUP BY 1
 		ORDER BY 1
-	`, from, to, unit)
+	`, from, to, unit, userID)
 	if err != nil {
 		return Overview{}, err
 	}
@@ -321,16 +322,16 @@ func (s *PG) finishOverview(ctx context.Context, out Overview, from, to time.Tim
 	}
 	_ = s.pool.QueryRow(ctx, `
 		SELECT
-		  (SELECT COUNT(DISTINCT project_id) FROM usage_records WHERE created_at >= $1 AND created_at < $2 AND project_id IS NOT NULL),
+		  (SELECT COUNT(DISTINCT user_id) FROM usage_records WHERE created_at >= $1 AND created_at < $2 AND user_id IS NOT NULL AND ($3::bigint IS NULL OR user_id = $3)),
 		  (SELECT COUNT(*) FROM models WHERE status = 'active'),
 		  (SELECT COUNT(*) FROM providers WHERE status = 'active')
-	`, from, to).Scan(&out.ActiveProjects, &out.AvailableModels, &out.AvailableProviders)
-	recent, _, err := s.ListUsage(ctx, UsageFilter{From: &from, To: &to, Limit: 8})
+	`, from, to, userID).Scan(&out.ActiveUsers, &out.AvailableModels, &out.AvailableProviders)
+	recent, _, err := s.ListUsage(ctx, UsageFilter{UserID: userID, From: &from, To: &to, Limit: 8})
 	if err != nil {
 		return Overview{}, err
 	}
 	out.Recent = recent
-	errs, _, err := s.ListUsage(ctx, UsageFilter{From: &from, To: &to, Status: "error", Limit: 8})
+	errs, _, err := s.ListUsage(ctx, UsageFilter{UserID: userID, From: &from, To: &to, Status: "error", Limit: 8})
 	if err != nil {
 		return Overview{}, err
 	}

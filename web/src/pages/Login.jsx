@@ -20,7 +20,7 @@ export default function Login() {
         <h1 style={{ margin: "8px 0 4px" }}>{registering ? "注册" : "登录"}</h1>
         <p className="hint">
           {registering
-            ? "注册后是普通用户。所属项目由管理员绑定。"
+            ? "注册后即可创建自己的令牌。限流按账号计算。"
             : "演示账号 admin / admin123，由 seed 创建。"}
         </p>
         {err ? <Alert type="error" showIcon message={err} style={{ margin: "12px 0" }} /> : null}

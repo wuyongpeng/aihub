@@ -47,14 +47,10 @@ func (a *API) Routes(r chi.Router) {
 		r.Get("/docs/*", a.docs)
 		r.Get("/me", a.me)
 		r.Get("/overview", a.overview)
-		r.Get("/projects", a.listProjects)
-		r.Post("/projects", a.createProject)
-		r.Get("/projects/{id}", a.getProject)
-		r.Put("/projects/{id}", a.updateProject)
-		r.Get("/projects/{id}/stats", a.projectStats)
-		r.Get("/projects/{id}/tokens", a.listTokens)
-		r.Post("/projects/{id}/tokens", a.createToken)
+		r.Get("/accounts", a.listAccounts)
+		r.Put("/accounts/{id}", a.updateAccount)
 		r.Get("/tokens", a.listAllTokens)
+		r.Post("/tokens", a.createToken)
 		r.Put("/tokens/{id}", a.updateToken)
 		r.Post("/tokens/{id}/revoke", a.revokeToken)
 		r.Post("/tokens/{id}/disable", a.disableToken)
@@ -84,7 +80,7 @@ func (a *API) Routes(r chi.Router) {
 		r.Get("/routing-policies", a.listRouting)
 		r.Get("/routing-policies/global", a.getGlobalRouting)
 		r.Put("/routing-policies/global", a.putGlobalRouting)
-		r.Put("/routing-policies/projects/{project_id}", a.putProjectRouting)
+		r.Put("/routing-policies/users/{user_id}", a.putUserRouting)
 		r.Put("/routing-policies/self", a.putSelfRouting)
 	})
 }
@@ -143,12 +139,26 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	writeData(w, http.StatusOK, map[string]string{"username": name, "role": role})
+	id, err := a.store.AccountID(r.Context(), name)
+	if err != nil {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	writeData(w, http.StatusOK, map[string]any{"id": id, "username": name, "role": role})
 }
 
 func (a *API) overview(w http.ResponseWriter, r *http.Request) {
 	from, to, label := window(r)
-	ov, err := a.store.Overview(r.Context(), from, to, label)
+	var userID *int64
+	if requestRole(r) == "user" {
+		id, err := a.store.AccountID(r.Context(), requestUser(r))
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		userID = &id
+	}
+	ov, err := a.store.Overview(r.Context(), from, to, label, userID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -156,8 +166,8 @@ func (a *API) overview(w http.ResponseWriter, r *http.Request) {
 	writeData(w, http.StatusOK, ov)
 }
 
-func (a *API) listProjects(w http.ResponseWriter, r *http.Request) {
-	items, err := a.store.ListProjects(r.Context())
+func (a *API) listAccounts(w http.ResponseWriter, r *http.Request) {
+	items, err := a.store.ListAccounts(r.Context())
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -165,98 +175,53 @@ func (a *API) listProjects(w http.ResponseWriter, r *http.Request) {
 	writeData(w, 200, map[string]any{"items": items})
 }
 
-func (a *API) createProject(w http.ResponseWriter, r *http.Request) {
-	var project store.Project
-	if err := json.NewDecoder(r.Body).Decode(&project); err != nil || project.Name == "" {
-		writeErr(w, 400, "name is required")
-		return
-	}
-	got, err := a.store.CreateProject(r.Context(), project)
-	if err != nil {
-		a.audit(r, "project.create", "project", "", "error", nil, nil, err)
-		writeErr(w, 400, err.Error())
-		return
-	}
-	a.audit(r, "project.create", "project", strconv.FormatInt(got.ID, 10), "ok", nil, got, nil)
-	writeData(w, 201, got)
-}
-
-func (a *API) getProject(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
-	}
-	got, err := a.store.GetProject(r.Context(), id)
-	if err != nil {
-		writeStoreErr(w, err)
-		return
-	}
-	writeData(w, 200, got)
-}
-
-func (a *API) updateProject(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
-	}
-	var project store.Project
-	if err := json.NewDecoder(r.Body).Decode(&project); err != nil || project.Name == "" {
-		writeErr(w, 400, "name is required")
-		return
-	}
-	before, _ := a.store.GetProject(r.Context(), id)
-	project.ID = id
-	got, err := a.store.UpdateProject(r.Context(), project)
-	if err != nil {
-		action := "project.update"
-		if project.Status == "disabled" {
-			action = "project.disable"
-		}
-		a.audit(r, action, "project", strconv.FormatInt(id, 10), "error", before, nil, err)
-		writeStoreErr(w, err)
-		return
-	}
-	action := "project.update"
-	if got.Status == "disabled" && before.Status != "disabled" {
-		action = "project.disable"
-	}
-	a.audit(r, action, "project", strconv.FormatInt(id, 10), "ok", before, got, nil)
-	writeData(w, 200, got)
-}
-
-func (a *API) projectStats(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
-	}
-	from, to, _ := window(r)
-	sum, err := a.store.AppStats(r.Context(), id, from, to)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	writeData(w, 200, sum)
-}
-
-func (a *API) listTokens(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
-	}
-	items, err := a.store.ListTokens(r.Context(), id)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	writeData(w, 200, map[string]any{"items": items})
-}
-
-func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
+func (a *API) updateAccount(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
 	var req struct {
+		Status      string `json:"status"`
+		RPMLimit    int    `json:"rpm_limit"`
+		TPMLimit    int    `json:"tpm_limit"`
+		Concurrency int    `json:"concurrency_limit"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, 400, "invalid json")
+		return
+	}
+	if req.Status != "active" && req.Status != "disabled" {
+		writeErr(w, 400, "status must be active or disabled")
+		return
+	}
+	if req.RPMLimit < 0 || req.TPMLimit < 0 || req.Concurrency < 0 {
+		writeErr(w, 400, "limits must be zero or positive")
+		return
+	}
+	before, err := a.store.GetAccount(r.Context(), id)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	got, err := a.store.UpdateAccount(r.Context(), store.Account{
+		ID: id, Status: req.Status, RPMLimit: req.RPMLimit, TPMLimit: req.TPMLimit, Concurrency: req.Concurrency,
+	})
+	if err != nil {
+		a.audit(r, "account.update", "account", strconv.FormatInt(id, 10), "error", before, nil, err)
+		writeStoreErr(w, err)
+		return
+	}
+	action := "account.update"
+	if got.Status == "disabled" && before.Status != "disabled" {
+		action = "account.disable"
+	}
+	a.audit(r, action, "account", strconv.FormatInt(id, 10), "ok", before, got, nil)
+	writeData(w, 200, got)
+}
+
+func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		UserID         int64      `json:"user_id"`
 		Name           string     `json:"name"`
 		ExpiresAt      *time.Time `json:"expires_at"`
 		ModelScopeMode string     `json:"model_scope_mode"`
@@ -275,7 +240,12 @@ func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	k, err := a.store.InsertTokenFull(r.Context(), id, req.Name, prefix, hash, req.ModelScopeMode, req.AllowedModels, req.ExpiresAt)
+	owner, err := a.tokenOwner(r, req.UserID)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	k, err := a.store.InsertTokenFull(r.Context(), owner, req.Name, prefix, hash, req.ModelScopeMode, req.AllowedModels, req.ExpiresAt)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -290,7 +260,11 @@ func (a *API) revokeToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	before, _ := a.store.GetToken(r.Context(), id)
+	before, err := a.store.GetToken(r.Context(), id)
+	if err != nil || !a.canUseToken(r, before) {
+		writeErr(w, 404, "not found")
+		return
+	}
 	if err := a.store.RevokeToken(r.Context(), id); err != nil {
 		a.audit(r, "token.revoke", "token", strconv.FormatInt(id, 10), "error", publicToken(before), nil, err)
 		writeStoreErr(w, err)
@@ -302,12 +276,16 @@ func (a *API) revokeToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) listUsers(w http.ResponseWriter, r *http.Request) {
-	projectID, err := strconv.ParseInt(r.URL.Query().Get("project_id"), 10, 64)
-	if err != nil || projectID <= 0 {
-		writeErr(w, 400, "project_id is required")
-		return
+	var userID *int64
+	if v := r.URL.Query().Get("user_id"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			writeErr(w, 400, "invalid user_id")
+			return
+		}
+		userID = &n
 	}
-	items, err := a.store.ListEndUsers(r.Context(), projectID, r.URL.Query().Get("q"))
+	items, err := a.store.ListEndUsers(r.Context(), userID, r.URL.Query().Get("q"))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -339,7 +317,7 @@ func (a *API) sessionRecords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := usageFilter(r)
-	f.ProjectID = &sess.ProjectID
+	f.UserID = &sess.UserID
 	f.SessionID = sess.ExternalSessionID
 	items, total, err := a.store.ListUsage(r.Context(), f)
 	if err != nil {
@@ -579,7 +557,12 @@ func (a *API) addPrice(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) listUsage(w http.ResponseWriter, r *http.Request) {
 	page, size := pageOf(r)
-	items, total, err := a.store.ListUsage(r.Context(), usageFilter(r))
+	filter, err := a.scopedUsage(r)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	items, total, err := a.store.ListUsage(r.Context(), filter)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -596,6 +579,13 @@ func (a *API) getUsage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeStoreErr(w, err)
 		return
+	}
+	if requestRole(r) == "user" {
+		owner, err := a.store.AccountID(r.Context(), requestUser(r))
+		if err != nil || row.UserID == nil || *row.UserID != owner {
+			writeErr(w, 404, "not found")
+			return
+		}
 	}
 	writeData(w, 200, row)
 }
@@ -618,9 +608,9 @@ func usageFilter(r *http.Request) store.UsageFilter {
 		Limit:      size,
 		Offset:     offset,
 	}
-	if v := q.Get("project_id"); v != "" {
+	if v := q.Get("user_id"); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			f.ProjectID = &n
+			f.UserID = &n
 		}
 	}
 	if v := q.Get("end_user_id"); v != "" {
@@ -891,6 +881,48 @@ func jsonRaw(v any) []byte {
 func publicToken(k store.Token) store.Token {
 	k.Plaintext = ""
 	return k
+}
+
+func requestRole(r *http.Request) string {
+	if v, ok := r.Context().Value(roleKey).(string); ok {
+		return v
+	}
+	return ""
+}
+
+func (a *API) tokenOwner(r *http.Request, requested int64) (int64, error) {
+	self, err := a.store.AccountID(r.Context(), requestUser(r))
+	if err != nil {
+		return 0, err
+	}
+	if requestRole(r) == "user" || requested <= 0 {
+		return self, nil
+	}
+	if _, err := a.store.GetAccount(r.Context(), requested); err != nil {
+		return 0, err
+	}
+	return requested, nil
+}
+
+func (a *API) canUseToken(r *http.Request, token store.Token) bool {
+	if requestRole(r) != "user" {
+		return token.ID != 0
+	}
+	id, err := a.store.AccountID(r.Context(), requestUser(r))
+	return err == nil && token.UserID == id
+}
+
+func (a *API) scopedUsage(r *http.Request) (store.UsageFilter, error) {
+	f := usageFilter(r)
+	if requestRole(r) != "user" {
+		return f, nil
+	}
+	id, err := a.store.AccountID(r.Context(), requestUser(r))
+	if err != nil {
+		return f, err
+	}
+	f.UserID = &id
+	return f, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

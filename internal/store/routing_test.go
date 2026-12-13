@@ -45,7 +45,7 @@ func TestMergePolicyUserEmptyDoesNotInherit(t *testing.T) {
 	global := PolicyRecord{Has: true, Sort: strPtr("price"), ModelID: &model, UpdatedBy: "admin"}
 	project := PolicyRecord{Has: true, Sort: strPtr("price"), UpdatedBy: "user"}
 	_, source, id, modelSource := MergePolicy(project, global)
-	if source != "project" || modelSource != "project" || id != nil {
+	if source != "user" || modelSource != "user" || id != nil {
 		t.Fatalf("%s %s %v", source, modelSource, id)
 	}
 	adminRow := PolicyRecord{Has: true, UpdatedBy: "admin"}

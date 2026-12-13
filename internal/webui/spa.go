@@ -8,7 +8,7 @@ import (
 
 // SPA 托管前端构建产物。没有扩展名的路径回退到 index.html，交给前端路由。
 // 回退时直接写出文件。如果把请求路径改成 /index.html 再交给 FileServer，
-// 它会 301 到 ./，浏览器把 /projects 这种深链解析回 /。
+// 它会 301 到 ./，浏览器把 /tokens 这种深链解析回 /。
 func SPA(fsys fs.FS) http.Handler {
 	files := http.FileServer(http.FS(fsys))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -83,7 +83,7 @@ export default function Overview() {
         <div className="stat"><div className="k">成功率</div><div className="v">{pct(s.success_rate)}</div></div>
         <div className="stat"><div className="k">平均 TTFT</div><div className="v">{ms(s.avg_ttft_ms)}</div></div>
         <div className="stat"><div className="k">P95 TTFT</div><div className="v">{ms(s.p95_ttft_ms)}</div></div>
-        <div className="stat"><div className="k">活跃项目</div><div className="v">{num(data?.active_projects)}</div></div>
+        <div className="stat"><div className="k">活跃账号</div><div className="v">{num(data?.active_users)}</div></div>
         <div className="stat"><div className="k">可用模型</div><div className="v">{num(data?.available_models)}</div></div>
         <div className="stat"><div className="k">可用供应商</div><div className="v">{num(data?.available_providers)}</div></div>
       </div>
@@ -106,7 +106,7 @@ export default function Overview() {
         ) : <p className="hint">这段时间没有数据</p>}
       </div>
       <div className="split">
-        <div className="panel"><h3>按项目</h3><Bars rows={data?.by_project || []} /></div>
+        <div className="panel"><h3>按账号</h3><Bars rows={data?.by_user || []} /></div>
         <div className="panel"><h3>按协议</h3><Bars rows={data?.by_protocol || []} /></div>
       </div>
       <div className="split">

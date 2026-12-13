@@ -87,10 +87,10 @@ func (a *API) putGlobalRouting(w http.ResponseWriter, r *http.Request) {
 	writeData(w, 200, after.global)
 }
 
-func (a *API) putProjectRouting(w http.ResponseWriter, r *http.Request) {
-	projectID, err := strconv.ParseInt(chi.URLParam(r, "project_id"), 10, 64)
-	if err != nil || projectID <= 0 {
-		writeErr(w, 400, "invalid project id")
+func (a *API) putUserRouting(w http.ResponseWriter, r *http.Request) {
+	userID, err := strconv.ParseInt(chi.URLParam(r, "user_id"), 10, 64)
+	if err != nil || userID <= 0 {
+		writeErr(w, 400, "invalid user id")
 		return
 	}
 	var req struct {
@@ -107,13 +107,8 @@ func (a *API) putProjectRouting(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	projects, err := a.store.ListProjectBriefs(r.Context())
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	if !projectExists(projects, projectID) {
-		writeErr(w, 404, "not found")
+	if _, err := a.store.GetAccount(r.Context(), userID); err != nil {
+		writeStoreErr(w, err)
 		return
 	}
 	models, err := a.store.ListCatalogModels(r.Context())
@@ -125,28 +120,28 @@ func (a *API) putProjectRouting(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
-	before, err := a.projectSetting(r, projectID, models)
+	before, err := a.userSetting(r, userID, models)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
 	user := requestUser(r)
 	if req.SortStrategy == nil && req.DefaultModelID == nil {
-		err = a.store.DeleteProjectPolicy(r.Context(), projectID)
+		err = a.store.DeleteUserPolicy(r.Context(), userID)
 	} else {
-		err = a.store.UpsertProjectPolicy(r.Context(), projectID, req.SortStrategy, req.DefaultModelID, user)
+		err = a.store.UpsertUserPolicy(r.Context(), userID, req.SortStrategy, req.DefaultModelID, user)
 	}
 	if err != nil {
-		a.audit(r, "routing_policy.update", "routing_policy", strconv.FormatInt(projectID, 10), "error", before, nil, err)
+		a.audit(r, "routing_policy.update", "routing_policy", strconv.FormatInt(userID, 10), "error", before, nil, err)
 		writeErr(w, 500, err.Error())
 		return
 	}
-	after, err := a.projectSetting(r, projectID, models)
+	after, err := a.userSetting(r, userID, models)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	a.audit(r, "routing_policy.update", "routing_policy", strconv.FormatInt(projectID, 10), "ok", before, after, nil)
+	a.audit(r, "routing_policy.update", "routing_policy", strconv.FormatInt(userID, 10), "ok", before, after, nil)
 	writeData(w, 200, after)
 }
 
@@ -167,12 +162,12 @@ func (a *API) putSelfRouting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := requestUser(r)
-	projectID, err := a.store.ConsoleProject(r.Context(), user)
+	projectID, err := a.store.AccountID(r.Context(), user)
 	if err != nil {
-		writeErr(w, 400, "当前账号没有所属项目")
+		writeErr(w, 400, "当前账号不存在")
 		return
 	}
-	row, err := a.store.ProjectPolicy(r.Context(), projectID)
+	row, err := a.store.UserPolicy(r.Context(), projectID)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -208,7 +203,7 @@ func (a *API) putSelfRouting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sort := req.SortStrategy
-	if err := a.store.UpsertProjectPolicy(r.Context(), projectID, &sort, req.DefaultModelID, user); err != nil {
+	if err := a.store.UpsertUserPolicy(r.Context(), projectID, &sort, req.DefaultModelID, user); err != nil {
 		a.audit(r, "routing_policy.update", "routing_policy", "self", "error", policySummary(before.Sort, before.Model), nil, err)
 		writeErr(w, 500, err.Error())
 		return
@@ -229,9 +224,9 @@ type routingGlobal struct {
 	UpdatedBy string       `json:"updated_by"`
 }
 
-type routingProject struct {
-	ProjectID   int64        `json:"project_id"`
-	ProjectName string       `json:"project_name"`
+type routingAccount struct {
+	UserID   int64        `json:"user_id"`
+	Username string       `json:"username"`
 	Sort        sortSetting  `json:"sort_strategy"`
 	Model       modelSetting `json:"default_model"`
 	UpdatedAt   *time.Time   `json:"updated_at"`
@@ -252,7 +247,7 @@ type userRoutingView struct {
 type adminRoutingView struct {
 	View     string               `json:"view"`
 	Global   routingGlobal        `json:"global"`
-	Projects []routingProject     `json:"projects"`
+	Users    []routingAccount     `json:"users"`
 	Page     int                  `json:"page"`
 	PageSize int                  `json:"page_size"`
 	Total    int                  `json:"total"`
@@ -261,7 +256,7 @@ type adminRoutingView struct {
 
 type routingState struct {
 	global   routingGlobal
-	projects []routingProject
+	users    []routingAccount
 	models   []store.CatalogModel
 }
 
@@ -272,7 +267,7 @@ func (a *API) adminRouting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, size := pageOf(r)
-	total := len(state.projects)
+	total := len(state.users)
 	start := (page - 1) * size
 	if start > total {
 		start = total
@@ -281,20 +276,20 @@ func (a *API) adminRouting(w http.ResponseWriter, r *http.Request) {
 	if end > total {
 		end = total
 	}
-	items := state.projects[start:end]
+	items := state.users[start:end]
 	if items == nil {
-		items = []routingProject{}
+		items = []routingAccount{}
 	}
 	writeData(w, 200, adminRoutingView{
-		View: "admin", Global: state.global, Projects: items,
+		View: "admin", Global: state.global, Users: items,
 		Page: page, PageSize: size, Total: total, Models: state.models,
 	})
 }
 
 func (a *API) userRouting(w http.ResponseWriter, r *http.Request) {
-	projectID, err := a.store.ConsoleProject(r.Context(), requestUser(r))
+	projectID, err := a.store.AccountID(r.Context(), requestUser(r))
 	if errors.Is(err, store.ErrNotFound) {
-		writeErr(w, 400, "当前账号没有所属项目")
+		writeErr(w, 400, "当前账号不存在")
 		return
 	}
 	if err != nil {
@@ -315,11 +310,11 @@ func (a *API) userRouting(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) userView(r *http.Request, projectID int64, models []store.CatalogModel) (userRoutingView, error) {
-	global, byProject, err := a.store.AllPolicies(r.Context())
+	global, byUser, err := a.store.AllPolicies(r.Context())
 	if err != nil {
 		return userRoutingView{}, err
 	}
-	row := byProject[projectID]
+	row := byUser[projectID]
 	sortName, sortSource, modelID, modelSource := storeMerge(row, global)
 	alias, status := modelFacts(models, modelID)
 	readOnly := row.Has && !row.WrittenByUser()
@@ -375,21 +370,21 @@ func (a *API) routingState(r *http.Request) (routingState, error) {
 	if err != nil {
 		return routingState{}, err
 	}
-	projects, err := a.store.ListProjectBriefs(r.Context())
+	accounts, err := a.store.ListAccounts(r.Context())
 	if err != nil {
 		return routingState{}, err
 	}
-	global, byProject, err := a.store.AllPolicies(r.Context())
+	global, byUser, err := a.store.AllPolicies(r.Context())
 	if err != nil {
 		return routingState{}, err
 	}
 	state := routingState{models: activeModels(models), global: globalSetting(global, models)}
-	for _, p := range projects {
-		row := byProject[p.ID]
+	for _, p := range accounts {
+		row := byUser[p.ID]
 		sortName, sortSource, modelID, modelSource := storeMerge(row, global)
 		alias, status := modelFacts(models, modelID)
-		item := routingProject{
-			ProjectID: p.ID, ProjectName: p.Name,
+		item := routingAccount{
+			UserID: p.ID, Username: p.Username,
 			Sort:  sortSetting{Value: sortName, Source: sortSource},
 			Model: modelSetting{ID: modelID, Alias: alias, Status: status, Source: modelSource},
 		}
@@ -399,20 +394,20 @@ func (a *API) routingState(r *http.Request) (routingState, error) {
 			item.UpdatedBy = row.UpdatedBy
 			item.ReadOnly = !row.WrittenByUser()
 		}
-		state.projects = append(state.projects, item)
+		state.users = append(state.users, item)
 	}
-	if state.projects == nil {
-		state.projects = []routingProject{}
+	if state.users == nil {
+		state.users = []routingAccount{}
 	}
 	return state, nil
 }
 
-func (a *API) projectSetting(r *http.Request, projectID int64, models []store.CatalogModel) (map[string]any, error) {
-	global, byProject, err := a.store.AllPolicies(r.Context())
+func (a *API) userSetting(r *http.Request, userID int64, models []store.CatalogModel) (map[string]any, error) {
+	global, byUser, err := a.store.AllPolicies(r.Context())
 	if err != nil {
 		return nil, err
 	}
-	row := byProject[projectID]
+	row := byUser[userID]
 	sortName, sortSource, modelID, modelSource := storeMerge(row, global)
 	alias, status := modelFacts(models, modelID)
 	return policySummary(sortSetting{Value: sortName, Source: sortSource}, modelSetting{ID: modelID, Alias: alias, Status: status, Source: modelSource}), nil
@@ -433,8 +428,8 @@ func globalSetting(row store.PolicyRecord, models []store.CatalogModel) routingG
 	return out
 }
 
-func storeMerge(project, global store.PolicyRecord) (string, string, *int64, string) {
-	return store.MergePolicy(project, global)
+func storeMerge(account, global store.PolicyRecord) (string, string, *int64, string) {
+	return store.MergePolicy(account, global)
 }
 
 func modelFacts(models []store.CatalogModel, id *int64) (string, string) {
@@ -482,15 +477,6 @@ func sortWritable(strategy string) string {
 	default:
 		return "未知的排序策略"
 	}
-}
-
-func projectExists(projects []store.Project, id int64) bool {
-	for _, p := range projects {
-		if p.ID == id {
-			return true
-		}
-	}
-	return false
 }
 
 func policySummary(sort sortSetting, model modelSetting) map[string]any {

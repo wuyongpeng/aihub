@@ -10,7 +10,7 @@ import (
 func TestSPADeepLinkDoesNotRedirect(t *testing.T) {
 	h := SPA(FS())
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/projects", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tokens", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d location %q", rec.Code, rec.Header().Get("Location"))
 	}

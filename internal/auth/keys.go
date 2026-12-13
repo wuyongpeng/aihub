@@ -1,4 +1,4 @@
-// Package auth 负责项目令牌的生成、哈希，以及从请求里取出凭证和 request id。
+// Package auth 负责账号令牌的生成、哈希，以及从请求里取出凭证和 request id。
 // 令牌只存 SHA-256，明文只在创建时返回一次。
 package auth
 

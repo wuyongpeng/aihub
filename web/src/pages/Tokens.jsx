@@ -5,8 +5,9 @@ import { when } from "../format";
 import { DrawerFooter, StatusTag, drawerWidth } from "../ui";
 
 export default function Tokens() {
-  const [projects, setProjects] = useState([]);
-  const [projectID, setProjectID] = useState();
+  const [accounts, setAccounts] = useState([]);
+  const [admin, setAdmin] = useState(false);
+  const [userID, setUserID] = useState();
   const [status, setStatus] = useState();
   const [items, setItems] = useState([]);
   const [err, setErr] = useState("");
@@ -15,19 +16,24 @@ export default function Tokens() {
   const [form] = Form.useForm();
 
   useEffect(() => {
-    api("/projects").then((d) => {
-      setProjects(d.items || []);
-      const q = Number(new URLSearchParams(window.location.search).get("project_id"));
-      if (q) setProjectID(q);
+    api("/me").then((me) => {
+      const isAdmin = me.role === "admin";
+      setAdmin(isAdmin);
+      if (!isAdmin) return;
+      return api("/accounts").then((d) => {
+        setAccounts(d.items || []);
+        const q = Number(new URLSearchParams(window.location.search).get("user_id"));
+        if (q) setUserID(q);
+      });
     }).catch((e) => setErr(e.message));
   }, []);
 
-  const load = (pid = projectID, st = status) => {
-    api("/tokens", { query: { project_id: pid, status: st, page_size: 100 } })
+  const load = (uid = userID, st = status) => {
+    api("/tokens", { query: { user_id: uid, status: st, page_size: 100 } })
       .then((d) => setItems(d.items || []))
       .catch((e) => setErr(e.message));
   };
-  useEffect(() => { load(); }, [projectID, status]);
+  useEffect(() => { load(); }, [userID, status]);
 
   const save = async (v) => {
     const models = (v.allowed_models || "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
@@ -43,7 +49,7 @@ export default function Tokens() {
         if (editing.id) {
           await api(`/tokens/${editing.id}`, { method: "PUT", body });
         } else {
-          const k = await api(`/projects/${v.project_id}/tokens`, { method: "POST", body });
+          const k = await api("/tokens", { method: "POST", body: { ...body, user_id: v.user_id } });
           setPlain(k.plaintext);
         }
         setEditing(null);
@@ -70,10 +76,10 @@ export default function Tokens() {
       <div className="page-head">
         <div>
           <h1>令牌</h1>
-          <p>明文只在创建时出现一次。过期或不在白名单内的模型，对外和无效令牌是同一种错误。令牌级 RPM、TPM 和配额仍是规划中。</p>
+          <p>令牌属于当前账号。明文只在创建时出现一次。过期或不在白名单内的模型，对外和无效令牌是同一种错误。限流按账号计算。</p>
         </div>
         <Button type="primary" onClick={() => {
-          const value = { project_id: projectID || projects[0]?.id, name: "", model_scope_mode: "all", allowed_models: "" };
+          const value = { user_id: userID, name: "", model_scope_mode: "all", allowed_models: "" };
           setEditing(value);
           form.setFieldsValue(value);
         }}>新建</Button>
@@ -81,14 +87,16 @@ export default function Tokens() {
       {err ? <Alert type="error" showIcon message={err} style={{ marginBottom: 12 }} /> : null}
       {plain ? <Alert type="warning" showIcon style={{ marginBottom: 12 }} message="明文只显示这一次" description={<span style={{ wordBreak: "break-all" }}>{plain}</span>} /> : null}
       <Space className="toolbar">
-        <Select
-          allowClear
-          placeholder="全部项目"
-          style={{ width: 180 }}
-          value={projectID}
-          options={projects.map((p) => ({ value: p.id, label: p.name }))}
-          onChange={setProjectID}
-        />
+        {admin ? (
+          <Select
+            allowClear
+            placeholder="全部账号"
+            style={{ width: 180 }}
+            value={userID}
+            options={accounts.map((p) => ({ value: p.id, label: p.username }))}
+            onChange={setUserID}
+          />
+        ) : null}
         <Select
           allowClear
           placeholder="状态"
@@ -107,7 +115,7 @@ export default function Tokens() {
         pagination={false}
         tableLayout="fixed"
         columns={[
-          { title: "项目", dataIndex: "project_name", width: 120 },
+          ...(admin ? [{ title: "账号", dataIndex: "username", width: 120 }] : []),
           { title: "名称", dataIndex: "name", width: 140 },
           { title: "前缀", dataIndex: "prefix", width: 120 },
           { title: "范围", dataIndex: "model_scope_mode", width: 100 },
@@ -149,15 +157,15 @@ export default function Tokens() {
         footer={<DrawerFooter onCancel={() => setEditing(null)} onOk={() => form.submit()} />}
       >
         <Form form={form} layout="vertical" onFinish={save}>
-          {editing?.id ? null : (
-            <Form.Item name="project_id" label="项目" rules={[{ required: true }]}>
-              <Select options={projects.map((p) => ({ value: p.id, label: p.name }))} />
+          {editing?.id || !admin ? null : (
+            <Form.Item name="user_id" label="账号">
+              <Select allowClear placeholder="当前账号" options={accounts.map((p) => ({ value: p.id, label: p.username }))} />
             </Form.Item>
           )}
           <Form.Item name="name" label="名称"><Input /></Form.Item>
           <Form.Item name="expires_at" label="过期时间"><Input type="datetime-local" /></Form.Item>
           <Form.Item name="model_scope_mode" label="模型范围">
-            <Select options={[{ value: "all", label: "项目内全部模型" }, { value: "allowlist", label: "白名单" }]} />
+            <Select options={[{ value: "all", label: "全部模型" }, { value: "allowlist", label: "白名单" }]} />
           </Form.Item>
           <Form.Item name="allowed_models" label="白名单别名" extra="多个别名用逗号分隔。白名单为空时，保存前会提示：该令牌将拒绝全部模型。">
             <Input />

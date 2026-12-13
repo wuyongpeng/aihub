@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// RoutingDecision 是某个项目此刻生效的路由策略。
+// RoutingDecision 是某个账号此刻生效的路由策略。
 // AppliedSort 是数据面真正用来排序的策略。吞吐量优先和延迟最低尚未实现，实际按价格优先。
 type RoutingDecision struct {
 	SortStrategy string
@@ -82,7 +82,7 @@ func compareCost(a, b *float64) int {
 	return 0
 }
 
-func (s *PG) EffectiveRouting(ctx context.Context, projectID int64) (RoutingDecision, error) {
+func (s *PG) EffectiveRouting(ctx context.Context, userID int64) (RoutingDecision, error) {
 	global, err := s.policyByScope(ctx, `
 		SELECT p.sort_strategy, p.default_model_id, p.updated_at, p.updated_by, COALESCE(u.role, '')
 		FROM routing_policies p
@@ -91,15 +91,15 @@ func (s *PG) EffectiveRouting(ctx context.Context, projectID int64) (RoutingDeci
 	if err != nil {
 		return RoutingDecision{}, err
 	}
-	project, err := s.policyByScope(ctx, `
+	account, err := s.policyByScope(ctx, `
 		SELECT p.sort_strategy, p.default_model_id, p.updated_at, p.updated_by, COALESCE(u.role, '')
 		FROM routing_policies p
 		LEFT JOIN admin_users u ON u.username = p.updated_by
-		WHERE p.scope='project' AND p.project_id=$1`, projectID)
+		WHERE p.scope='user' AND p.user_id=$1`, userID)
 	if err != nil {
 		return RoutingDecision{}, err
 	}
-	sortName, _, modelID, _ := MergePolicy(project, global)
+	sortName, _, modelID, _ := MergePolicy(account, global)
 	out := RoutingDecision{SortStrategy: sortName, AppliedSort: "price", ModelID: modelID}
 	if modelID != nil {
 		var alias, status string
@@ -130,7 +130,7 @@ func (s *PG) policyByScope(ctx context.Context, q string, args ...any) (PolicyRe
 
 // MergePolicy 的取值顺序：用户写的整行覆盖 → 管理员的单项覆盖 → 全局 → 内置。
 // 用户写入的空默认模型表示明确不设默认，不再继承全局。
-func MergePolicy(project, global PolicyRecord) (sortName, sortSource string, modelID *int64, modelSource string) {
+func MergePolicy(account, global PolicyRecord) (sortName, sortSource string, modelID *int64, modelSource string) {
 	sortName = "price"
 	sortSource = "builtin"
 	modelSource = "builtin"
@@ -144,45 +144,25 @@ func MergePolicy(project, global PolicyRecord) (sortName, sortSource string, mod
 			modelSource = "global"
 		}
 	}
-	if !project.Has {
+	if !account.Has {
 		return sortName, sortSource, modelID, modelSource
 	}
-	if project.WrittenByUser() {
+	if account.WrittenByUser() {
 		sortName = "price"
-		if project.Sort != nil && *project.Sort != "" {
-			sortName = *project.Sort
+		if account.Sort != nil && *account.Sort != "" {
+			sortName = *account.Sort
 		}
-		return sortName, "project", project.ModelID, "project"
+		return sortName, "user", account.ModelID, "user"
 	}
-	if project.Sort != nil && *project.Sort != "" {
-		sortName = *project.Sort
-		sortSource = "project"
+	if account.Sort != nil && *account.Sort != "" {
+		sortName = *account.Sort
+		sortSource = "user"
 	}
-	if project.ModelID != nil {
-		modelID = project.ModelID
-		modelSource = "project"
+	if account.ModelID != nil {
+		modelID = account.ModelID
+		modelSource = "user"
 	}
 	return sortName, sortSource, modelID, modelSource
-}
-
-func (s *PG) ConsoleProject(ctx context.Context, username string) (int64, error) {
-	var id *int64
-	err := s.pool.QueryRow(ctx, `SELECT project_id FROM admin_users WHERE username=$1`, username).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) || id == nil {
-		return 0, ErrNotFound
-	}
-	return *id, err
-}
-
-func (s *PG) SetConsoleProject(ctx context.Context, username string, projectID int64) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE admin_users SET project_id=$2 WHERE username=$1`, username, projectID)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 type CatalogModel struct {
@@ -211,29 +191,9 @@ func (s *PG) ListCatalogModels(ctx context.Context) ([]CatalogModel, error) {
 	return out, rows.Err()
 }
 
-func (s *PG) ListProjectBriefs(ctx context.Context) ([]Project, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, name FROM projects ORDER BY name, id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Project
-	for rows.Next() {
-		var p Project
-		if err := rows.Scan(&p.ID, &p.Name); err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	if out == nil {
-		out = []Project{}
-	}
-	return out, rows.Err()
-}
-
 func (s *PG) AllPolicies(ctx context.Context) (PolicyRecord, map[int64]PolicyRecord, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.scope, p.project_id, p.sort_strategy, p.default_model_id, p.updated_at, p.updated_by, COALESCE(u.role, '')
+		SELECT p.scope, p.user_id, p.sort_strategy, p.default_model_id, p.updated_at, p.updated_by, COALESCE(u.role, '')
 		FROM routing_policies p
 		LEFT JOIN admin_users u ON u.username = p.updated_by
 	`)
@@ -242,12 +202,12 @@ func (s *PG) AllPolicies(ctx context.Context) (PolicyRecord, map[int64]PolicyRec
 	}
 	defer rows.Close()
 	var global PolicyRecord
-	byProject := map[int64]PolicyRecord{}
+	byUser := map[int64]PolicyRecord{}
 	for rows.Next() {
 		var scope string
-		var projectID *int64
+		var userID *int64
 		var row PolicyRecord
-		if err := rows.Scan(&scope, &projectID, &row.Sort, &row.ModelID, &row.UpdatedAt, &row.UpdatedBy, &row.UpdatedRole); err != nil {
+		if err := rows.Scan(&scope, &userID, &row.Sort, &row.ModelID, &row.UpdatedAt, &row.UpdatedBy, &row.UpdatedRole); err != nil {
 			return PolicyRecord{}, nil, err
 		}
 		row.Has = true
@@ -255,16 +215,16 @@ func (s *PG) AllPolicies(ctx context.Context) (PolicyRecord, map[int64]PolicyRec
 			global = row
 			continue
 		}
-		if projectID != nil {
-			byProject[*projectID] = row
+		if userID != nil {
+			byUser[*userID] = row
 		}
 	}
-	return global, byProject, rows.Err()
+	return global, byUser, rows.Err()
 }
 
 func (s *PG) UpsertGlobalPolicy(ctx context.Context, sort string, modelID *int64, by string) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO routing_policies (scope, project_id, sort_strategy, default_model_id, updated_at, updated_by)
+		INSERT INTO routing_policies (scope, user_id, sort_strategy, default_model_id, updated_at, updated_by)
 		VALUES ('global', NULL, $1, $2, now(), $3)
 		ON CONFLICT (scope) WHERE scope = 'global'
 		DO UPDATE SET sort_strategy = EXCLUDED.sort_strategy,
@@ -275,45 +235,45 @@ func (s *PG) UpsertGlobalPolicy(ctx context.Context, sort string, modelID *int64
 	return err
 }
 
-func (s *PG) UpsertProjectPolicy(ctx context.Context, projectID int64, sort *string, modelID *int64, by string) error {
+func (s *PG) UpsertUserPolicy(ctx context.Context, userID int64, sort *string, modelID *int64, by string) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO routing_policies (scope, project_id, sort_strategy, default_model_id, updated_at, updated_by)
-		VALUES ('project', $1, $2, $3, now(), $4)
-		ON CONFLICT (project_id) WHERE scope = 'project'
+		INSERT INTO routing_policies (scope, user_id, sort_strategy, default_model_id, updated_at, updated_by)
+		VALUES ('user', $1, $2, $3, now(), $4)
+		ON CONFLICT (user_id) WHERE scope = 'user'
 		DO UPDATE SET sort_strategy = EXCLUDED.sort_strategy,
 		              default_model_id = EXCLUDED.default_model_id,
 		              updated_at = now(),
 		              updated_by = EXCLUDED.updated_by
-	`, projectID, sort, modelID, by)
+	`, userID, sort, modelID, by)
 	return err
 }
 
-func (s *PG) DeleteProjectPolicy(ctx context.Context, projectID int64) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM routing_policies WHERE scope='project' AND project_id=$1`, projectID)
+func (s *PG) DeleteUserPolicy(ctx context.Context, userID int64) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM routing_policies WHERE scope='user' AND user_id=$1`, userID)
 	return err
 }
 
-func (s *PG) ProjectPolicy(ctx context.Context, projectID int64) (PolicyRecord, error) {
+func (s *PG) UserPolicy(ctx context.Context, userID int64) (PolicyRecord, error) {
 	return s.policyByScope(ctx, `
 		SELECT p.sort_strategy, p.default_model_id, p.updated_at, p.updated_by, COALESCE(u.role, '')
 		FROM routing_policies p
 		LEFT JOIN admin_users u ON u.username = p.updated_by
-		WHERE p.scope='project' AND p.project_id=$1
-	`, projectID)
+		WHERE p.scope='user' AND p.user_id=$1
+	`, userID)
 }
 
-// TokenAllowsAlias 为真表示该项目至少有一枚启用中的令牌可以使用这个模型。
-func (s *PG) TokenAllowsAlias(ctx context.Context, projectID int64, alias string) (bool, error) {
+// TokenAllowsAlias 为真表示该账号至少有一枚启用中的令牌可以使用这个模型。
+func (s *PG) TokenAllowsAlias(ctx context.Context, userID int64, alias string) (bool, error) {
 	var ok bool
 	err := s.pool.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM tokens
-			WHERE project_id=$1 AND status='active'
+			WHERE user_id=$1 AND status='active'
 			  AND (
 			    model_scope_mode = 'all'
 			    OR (model_scope_mode = 'allowlist' AND $2 = ANY(allowed_models))
 			  )
 		)
-	`, projectID, alias).Scan(&ok)
+	`, userID, alias).Scan(&ok)
 	return ok, err
 }

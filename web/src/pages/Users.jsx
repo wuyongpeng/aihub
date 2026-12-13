@@ -4,8 +4,8 @@ import { api } from "../api";
 import { money, num, when } from "../format";
 
 export default function Users() {
-  const [projects, setProjects] = useState([]);
-  const [projectID, setProjectID] = useState();
+  const [accounts, setAccounts] = useState([]);
+  const [userID, setUserID] = useState();
   const [q, setQ] = useState("");
   const [users, setUsers] = useState([]);
   const [err, setErr] = useState("");
@@ -15,45 +15,43 @@ export default function Users() {
   const [records, setRecords] = useState([]);
 
   useEffect(() => {
-    api("/projects").then((d) => {
-      const items = d.items || [];
-      setProjects(items);
-      const q = Number(new URLSearchParams(window.location.search).get("project_id"));
-      if (q) setProjectID(q);
-      else if (items[0]) setProjectID(items[0].id);
+    api("/accounts").then((d) => {
+      setAccounts(d.items || []);
+      const q = Number(new URLSearchParams(window.location.search).get("user_id"));
+      if (q) setUserID(q);
     }).catch((e) => setErr(e.message));
   }, []);
 
-  const load = (id = projectID, query = q) => {
-    if (!id) return;
-    api("/end-users", { query: { project_id: id, q: query } })
+  const load = (id = userID, query = q) => {
+    api("/end-users", { query: { user_id: id, q: query } })
       .then((d) => setUsers(d.items || []))
       .catch((e) => setErr(e.message));
   };
-  useEffect(() => { load(); }, [projectID]);
+  useEffect(() => { load(); }, [userID]);
 
   return (
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>用户</h1>
-          <p>这里只列出终端用户。同一个外部 ID 在不同项目里是各自独立的记录。没有带 X-End-User-Id 的请求不会创建用户。</p>
+          <h1>终端用户</h1>
+          <p>这里只列出调用时带来的外部用户。同一个外部 ID 在不同账号下是各自独立的记录。没有带 X-End-User-Id 的请求不会创建用户。</p>
         </div>
       </div>
       {err ? <Alert type="error" showIcon message={err} style={{ marginBottom: 12 }} /> : null}
       <Space className="toolbar">
         <Select
+          allowClear
           style={{ width: 180 }}
-          value={projectID}
-          placeholder="选择项目"
-          options={projects.map((a) => ({ value: a.id, label: a.name }))}
-          onChange={setProjectID}
+          value={userID}
+          placeholder="全部账号"
+          options={accounts.map((a) => ({ value: a.id, label: a.username }))}
+          onChange={setUserID}
         />
         <Input.Search
           allowClear
           placeholder="外部用户 ID"
           style={{ width: 220 }}
-          onSearch={(v) => { setQ(v); load(projectID, v); }}
+          onSearch={(v) => { setQ(v); load(userID, v); }}
         />
       </Space>
       <Table
@@ -63,7 +61,7 @@ export default function Users() {
         dataSource={users}
         pagination={{ pageSize: 10 }}
         columns={[
-          { title: "项目", dataIndex: "project_name", width: 120 },
+          { title: "账号", dataIndex: "username", width: 120 },
           { title: "用户", dataIndex: "external_user_id", render: (v, row) => <a onClick={async () => {
             setUser(row);
             const d = await api(`/end-users/${row.id}/sessions`);

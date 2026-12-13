@@ -11,12 +11,12 @@ import (
 type GatewayStore interface {
 	Ping(ctx context.Context) error
 	Authenticate(ctx context.Context, keyHash string) (*Principal, error)
-	UpsertEndUser(ctx context.Context, projectID int64, externalID string) (int64, error)
-	UpsertSession(ctx context.Context, projectID int64, endUserID *int64, externalSessionID string) error
+	UpsertEndUser(ctx context.Context, userID int64, externalID string) (int64, error)
+	UpsertSession(ctx context.Context, userID int64, endUserID *int64, externalSessionID string) error
 	ResolveModel(ctx context.Context, alias string) (*ResolvedModel, error)
-	EffectiveRouting(ctx context.Context, projectID int64) (RoutingDecision, error)
+	EffectiveRouting(ctx context.Context, userID int64) (RoutingDecision, error)
 	ListModels(ctx context.Context) ([]PublicModel, error)
 	CurrentPrice(ctx context.Context, modelID int64, at time.Time) (Price, bool, error)
-	Limits(ctx context.Context, projectID int64) (Limits, error)
+	Limits(ctx context.Context, userID int64) (Limits, error)
 	InsertUsage(ctx context.Context, rows []usage.Record) error
 }

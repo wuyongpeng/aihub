@@ -85,11 +85,11 @@ func (s *PG) Authenticate(ctx context.Context, keyHash string) (*Principal, erro
 	var p Principal
 	var tenant *string
 	err := s.pool.QueryRow(ctx, `
-		SELECT a.id, a.name, a.tenant_id, k.id, k.expires_at, k.model_scope_mode, k.allowed_models
+		SELECT a.id, a.username, NULL, k.id, k.expires_at, k.model_scope_mode, k.allowed_models
 		FROM tokens k
-		JOIN projects a ON a.id = k.project_id
+		JOIN admin_users a ON a.id = k.user_id
 		WHERE k.key_hash = $1 AND k.status = 'active' AND a.status = 'active'
-	`, keyHash).Scan(&p.ProjectID, &p.Name, &tenant, &p.TokenID, &p.ExpiresAt, &p.ModelScopeMode, &p.AllowedModels)
+	`, keyHash).Scan(&p.UserID, &p.Name, &tenant, &p.TokenID, &p.ExpiresAt, &p.ModelScopeMode, &p.AllowedModels)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return nil, ErrNotFound
@@ -102,26 +102,26 @@ func (s *PG) Authenticate(ctx context.Context, keyHash string) (*Principal, erro
 	return &p, nil
 }
 
-func (s *PG) UpsertEndUser(ctx context.Context, projectID int64, externalID string) (int64, error) {
+func (s *PG) UpsertEndUser(ctx context.Context, userID int64, externalID string) (int64, error) {
 	var id int64
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO end_users (project_id, external_user_id)
+		INSERT INTO end_users (user_id, external_user_id)
 		VALUES ($1, $2)
-		ON CONFLICT (project_id, external_user_id)
+		ON CONFLICT (user_id, external_user_id)
 		DO UPDATE SET external_user_id = EXCLUDED.external_user_id
 		RETURNING id
-	`, projectID, externalID).Scan(&id)
+	`, userID, externalID).Scan(&id)
 	return id, err
 }
 
-func (s *PG) UpsertSession(ctx context.Context, projectID int64, endUserID *int64, externalSessionID string) error {
+func (s *PG) UpsertSession(ctx context.Context, userID int64, endUserID *int64, externalSessionID string) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO sessions (project_id, end_user_id, external_session_id)
+		INSERT INTO sessions (user_id, end_user_id, external_session_id)
 		VALUES ($1, $2, $3)
-		ON CONFLICT (project_id, external_session_id)
+		ON CONFLICT (user_id, external_session_id)
 		DO UPDATE SET last_seen_at = now(),
 		              end_user_id = COALESCE(EXCLUDED.end_user_id, sessions.end_user_id)
-	`, projectID, endUserID, externalSessionID)
+	`, userID, endUserID, externalSessionID)
 	return err
 }
 
@@ -263,11 +263,11 @@ func (s *PG) CurrentPrice(ctx context.Context, modelID int64, at time.Time) (Pri
 	return p, true, nil
 }
 
-func (s *PG) Limits(ctx context.Context, projectID int64) (Limits, error) {
+func (s *PG) Limits(ctx context.Context, userID int64) (Limits, error) {
 	var l Limits
 	err := s.pool.QueryRow(ctx, `
-		SELECT rpm_limit, tpm_limit, concurrency_limit FROM projects WHERE id=$1
-	`, projectID).Scan(&l.RPM, &l.TPM, &l.Concurrency)
+		SELECT rpm_limit, tpm_limit, concurrency_limit FROM admin_users WHERE id=$1
+	`, userID).Scan(&l.RPM, &l.TPM, &l.Concurrency)
 	if err == pgx.ErrNoRows {
 		return Limits{}, ErrNotFound
 	}
@@ -281,7 +281,7 @@ func (s *PG) InsertUsage(ctx context.Context, rows []usage.Record) error {
 	_, err := s.pool.CopyFrom(ctx,
 		pgx.Identifier{"usage_records"},
 		[]string{
-			"request_id", "protocol", "project_id", "end_user_id", "session_id",
+			"request_id", "protocol", "user_id", "end_user_id", "session_id",
 			"model_alias", "provider", "upstream_model", "upstream_request_id",
 			"is_stream", "status", "error_code", "http_status", "client_disconnected",
 			"retry_count", "finish_reason",
@@ -297,7 +297,7 @@ func (s *PG) InsertUsage(ctx context.Context, rows []usage.Record) error {
 		pgx.CopyFromSlice(len(rows), func(i int) ([]any, error) {
 			r := rows[i]
 			return []any{
-				r.RequestID, r.Protocol, ni(r.ProjectID), ni(r.EndUserID), nullStr(r.SessionID),
+				r.RequestID, r.Protocol, ni(r.UserID), ni(r.EndUserID), nullStr(r.SessionID),
 				r.ModelAlias, nullStr(r.Provider), nullStr(r.UpstreamModel), nullStr(r.UpstreamRequestID),
 				r.IsStream, r.Status, nullStr(r.ErrorCode), nullInt(r.HTTPStatus), r.ClientDisconnected,
 				r.RetryCount, nullStr(r.FinishReason),

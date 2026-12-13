@@ -19,7 +19,7 @@ import (
 
 func main() {
 	base := flag.String("url", "http://127.0.0.1:8080", "gateway base url")
-	envPath := flag.String("env", "dev/demo.env", "file with EVA_KEY and MEGA_KEY")
+	envPath := flag.String("env", "dev/demo.env", "file with USER_KEY and ADMIN_KEY")
 	n := flag.Int("n", 40, "requests per protocol")
 	c := flag.Int("c", 8, "concurrency per protocol")
 	flag.Parse()
@@ -27,15 +27,15 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	if env["EVA_KEY"] == "" || env["MEGA_KEY"] == "" {
-		fatal(fmt.Errorf("%s must contain EVA_KEY and MEGA_KEY (run make seed)", *envPath))
+	if env["USER_KEY"] == "" || env["ADMIN_KEY"] == "" {
+		fatal(fmt.Errorf("%s must contain USER_KEY and ADMIN_KEY (run make seed)", *envPath))
 	}
 	jobs := []job{
-		{name: "chat", method: http.MethodPost, path: "/v1/chat/completions", key: env["EVA_KEY"], auth: "bearer",
+		{name: "chat", method: http.MethodPost, path: "/v1/chat/completions", key: env["USER_KEY"], auth: "bearer",
 			body: `{"model":"eva-chat","stream":true,"messages":[{"role":"user","content":"hi"}]}`},
-		{name: "responses", method: http.MethodPost, path: "/v1/responses", key: env["EVA_KEY"], auth: "bearer",
+		{name: "responses", method: http.MethodPost, path: "/v1/responses", key: env["USER_KEY"], auth: "bearer",
 			body: `{"model":"eva-pro","stream":true,"input":"hi"}`},
-		{name: "messages", method: http.MethodPost, path: "/v1/messages", key: env["MEGA_KEY"], auth: "x-api-key",
+		{name: "messages", method: http.MethodPost, path: "/v1/messages", key: env["ADMIN_KEY"], auth: "x-api-key",
 			body: `{"model":"mega-sonnet","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`},
 	}
 	client := &http.Client{Transport: &http.Transport{

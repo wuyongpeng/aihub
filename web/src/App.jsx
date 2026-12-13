@@ -4,7 +4,7 @@ import { Button, Layout, Spin } from "antd";
 import { api } from "./api";
 import Login from "./pages/Login";
 import Overview from "./pages/Overview";
-import Projects from "./pages/Projects";
+import Accounts from "./pages/Accounts";
 import Users from "./pages/Users";
 import Tokens from "./pages/Tokens";
 import Models from "./pages/Models";
@@ -29,7 +29,7 @@ const adminRegularItems = [
   { key: "/logs", label: "请求日志" },
 ];
 const adminItems = [
-  { key: "/projects", label: "项目" },
+  { key: "/accounts", label: "账号" },
   { key: "/users", label: "终端用户" },
   { key: "/models", label: "模型" },
   { key: "/providers", label: "供应商" },
@@ -127,7 +127,8 @@ export default function App() {
         <Route path="/" element={<Shell />}>
           <Route index element={<Overview />} />
           <Route path="playground" element={<Playground />} />
-          <Route path="projects" element={<Projects />} />
+          <Route path="accounts" element={<Accounts />} />
+          <Route path="projects" element={<Navigate to="/accounts" replace />} />
           <Route path="users" element={<Users />} />
           <Route path="tokens" element={<Tokens />} />
           <Route path="models" element={<Models />} />

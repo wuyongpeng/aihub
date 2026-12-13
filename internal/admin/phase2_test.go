@@ -50,20 +50,29 @@ func TestAdminPhase2Database(t *testing.T) {
 	api.Routes(r)
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
-	cookie := sign(secret, 1, "phase2", "admin", time.Now().Add(time.Hour))
+	cookie := sign(secret, 1, "admin", "admin", time.Now().Add(time.Hour))
+	var adminCount int
+	if err := pg.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM admin_users WHERE username='admin'`).Scan(&adminCount); err != nil {
+		t.Fatal(err)
+	}
+	if adminCount == 0 {
+		hash, err := bcrypt.GenerateFromPassword([]byte("admin123"), bcrypt.DefaultCost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pg.CreateAdmin(ctx, "admin", string(hash)); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	name := "zz-phase2-" + strconv.FormatInt(time.Now().UnixNano(), 10)
-	project := call(t, ts, cookie, http.MethodPost, "/projects", map[string]any{
-		"name": name, "status": "active", "rpm_limit": 10, "tpm_limit": 10, "concurrency_limit": 1,
-	})
-	pid := int64(project["id"].(float64))
 	t.Cleanup(func() {
-		_, _ = pg.Pool().Exec(context.Background(), `DELETE FROM projects WHERE id=$1`, pid)
+		_, _ = pg.Pool().Exec(context.Background(), `DELETE FROM tokens WHERE name='scoped' AND user_id=(SELECT id FROM admin_users WHERE username='admin')`)
 		_, _ = pg.Pool().Exec(context.Background(), `DELETE FROM models WHERE alias=$1`, name)
 		_, _ = pg.Pool().Exec(context.Background(), `DELETE FROM providers WHERE name=$1`, name)
 	})
 
-	token := call(t, ts, cookie, http.MethodPost, "/projects/"+strconv.FormatInt(pid, 10)+"/tokens", map[string]any{
+	token := call(t, ts, cookie, http.MethodPost, "/tokens", map[string]any{
 		"name": "scoped", "model_scope_mode": "allowlist", "allowed_models": []string{},
 	})
 	if token["plaintext"] == nil || token["plaintext"] == "" {
@@ -115,9 +124,15 @@ func TestAdminPhase2Database(t *testing.T) {
 		t.Fatalf("overlap %d %s", res.StatusCode, b)
 	}
 
-	listed := call(t, ts, cookie, http.MethodGet, "/tokens?project_id="+strconv.FormatInt(pid, 10), nil)
+	listed := call(t, ts, cookie, http.MethodGet, "/tokens?page_size=100", nil)
 	items, _ := listed["items"].([]any)
-	if len(items) != 1 {
+	foundToken := false
+	for _, item := range items {
+		if item.(map[string]any)["name"] == "scoped" {
+			foundToken = true
+		}
+	}
+	if !foundToken {
 		t.Fatalf("tokens %#v", listed)
 	}
 	audits := call(t, ts, cookie, http.MethodGet, "/audit-logs?page_size=20", nil)

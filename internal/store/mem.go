@@ -13,7 +13,7 @@ type Mem struct {
 	mu      sync.Mutex
 	PingErr error
 
-	projects map[int64]*Project
+	accounts map[int64]*Account
 	keys     map[string]int64
 	models   map[string]*ResolvedModel
 	prices   map[int64]Price
@@ -28,7 +28,7 @@ type Mem struct {
 
 func NewMem() *Mem {
 	return &Mem{
-		projects: map[int64]*Project{},
+		accounts: map[int64]*Account{},
 		keys:     map[string]int64{},
 		models:   map[string]*ResolvedModel{},
 		prices:   map[int64]Price{},
@@ -36,7 +36,7 @@ func NewMem() *Mem {
 	}
 }
 
-func (m *Mem) SetRouting(projectID int64, d RoutingDecision) {
+func (m *Mem) SetRouting(userID int64, d RoutingDecision) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.routing == nil {
@@ -46,13 +46,13 @@ func (m *Mem) SetRouting(projectID int64, d RoutingDecision) {
 		d.SortStrategy = "price"
 	}
 	d.AppliedSort = "price"
-	m.routing[projectID] = d
+	m.routing[userID] = d
 }
 
-func (m *Mem) EffectiveRouting(ctx context.Context, projectID int64) (RoutingDecision, error) {
+func (m *Mem) EffectiveRouting(ctx context.Context, userID int64) (RoutingDecision, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if d, ok := m.routing[projectID]; ok {
+	if d, ok := m.routing[userID]; ok {
 		d.AppliedSort = "price"
 		return d, nil
 	}
@@ -67,13 +67,13 @@ func (m *Mem) SetTokenPolicy(expires *time.Time, mode string, allowed []string) 
 	m.allowed = append([]string(nil), allowed...)
 }
 
-func (m *Mem) PutProject(project Project, keyHash string) {
+func (m *Mem) PutAccount(account Account, keyHash string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	cp := project
-	m.projects[project.ID] = &cp
+	cp := account
+	m.accounts[account.ID] = &cp
 	if keyHash != "" {
-		m.keys[keyHash] = project.ID
+		m.keys[keyHash] = account.ID
 	}
 }
 
@@ -105,24 +105,21 @@ func (m *Mem) Authenticate(ctx context.Context, keyHash string) (*Principal, err
 	if !ok {
 		return nil, ErrNotFound
 	}
-	project := m.projects[id]
-	if project == nil || project.Status != "active" {
+	account := m.accounts[id]
+	if account == nil || account.Status != "active" {
 		return nil, ErrNotFound
 	}
 	p := &Principal{
-		ProjectID: project.ID, Name: project.Name, TokenID: 1,
+		UserID: account.ID, Name: account.Username, TokenID: 1,
 		ExpiresAt: m.expires, ModelScopeMode: m.scope, AllowedModels: append([]string(nil), m.allowed...),
-	}
-	if project.TenantID != nil {
-		p.TenantID = *project.TenantID
 	}
 	return p, nil
 }
 
-func (m *Mem) UpsertEndUser(ctx context.Context, projectID int64, externalID string) (int64, error) {
+func (m *Mem) UpsertEndUser(ctx context.Context, userID int64, externalID string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	k := itoa(projectID) + ":" + externalID
+	k := itoa(userID) + ":" + externalID
 	if id, ok := m.users[k]; ok {
 		return id, nil
 	}
@@ -131,7 +128,7 @@ func (m *Mem) UpsertEndUser(ctx context.Context, projectID int64, externalID str
 	return m.nextU, nil
 }
 
-func (m *Mem) UpsertSession(ctx context.Context, projectID int64, endUserID *int64, externalSessionID string) error {
+func (m *Mem) UpsertSession(ctx context.Context, userID int64, endUserID *int64, externalSessionID string) error {
 	return nil
 }
 
@@ -165,14 +162,14 @@ func (m *Mem) CurrentPrice(ctx context.Context, modelID int64, at time.Time) (Pr
 	return p, ok, nil
 }
 
-func (m *Mem) Limits(ctx context.Context, projectID int64) (Limits, error) {
+func (m *Mem) Limits(ctx context.Context, userID int64) (Limits, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	project, ok := m.projects[projectID]
+	account, ok := m.accounts[userID]
 	if !ok {
 		return Limits{}, ErrNotFound
 	}
-	return Limits{RPM: project.RPMLimit, TPM: project.TPMLimit, Concurrency: project.Concurrency}, nil
+	return Limits{RPM: account.RPMLimit, TPM: account.TPMLimit, Concurrency: account.Concurrency}, nil
 }
 
 func (m *Mem) InsertUsage(ctx context.Context, rows []usage.Record) error {

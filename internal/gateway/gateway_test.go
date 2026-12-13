@@ -310,8 +310,8 @@ func boot(t *testing.T, h http.HandlerFunc, rpm, conc int) (*httptest.Server, *s
 
 func seed(base string, rpm, conc int) *store.Mem {
 	mem := store.NewMem()
-	mem.PutProject(store.Project{
-		ID: 1, Name: "Eva", Status: "active", RPMLimit: rpm, TPMLimit: 100000, Concurrency: conc,
+	mem.PutAccount(store.Account{
+		ID: 1, Username: "user", Status: "active", RPMLimit: rpm, TPMLimit: 100000, Concurrency: conc,
 	}, auth.HashKey("sk-test"))
 	mem.PutModel(store.ResolvedModel{
 		ID: 1, Alias: "eva-chat", Protocols: []string{"chat"},

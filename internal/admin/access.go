@@ -6,8 +6,8 @@ import (
 )
 
 // roleAllows 决定普通用户能调用哪些已有接口。
-// 令牌页和请求日志会读取项目列表、模型列表，这两类 GET 保留。
-// 项目写入、终端用户、模型写入、接入端点、供应商和审计对普通用户关闭。
+// 令牌、自己的用量、模型列表和自己的路由策略对普通用户开放。
+// 账号管理、终端用户、模型写入、供应商和审计对普通用户关闭。
 func roleAllows(role, method, path string) bool {
 	if role == "" || role == "admin" {
 		return true
@@ -26,10 +26,6 @@ func roleAllows(role, method, path string) bool {
 		return method == http.MethodGet
 	case p == "/tokens" || strings.HasPrefix(p, "/tokens/"):
 		return true
-	case p == "/projects":
-		return method == http.MethodGet
-	case strings.HasPrefix(p, "/projects/") && strings.HasSuffix(p, "/tokens"):
-		return method == http.MethodGet || method == http.MethodPost
 	case p == "/models":
 		return method == http.MethodGet
 	case p == "/routing-policies":

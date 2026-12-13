@@ -13,7 +13,7 @@ const sortChoices = [
 const sortText = { price: "价格优先", throughput: "吞吐量优先", latency: "延迟最低" };
 
 function sourceText(source, readOnly) {
-  if (source === "project") return readOnly ? "由管理员设置" : "本账号设置";
+  if (source === "user") return readOnly ? "由管理员设置" : "本账号设置";
   if (source === "global") return "全局默认";
   return "系统内置";
 }
@@ -177,14 +177,14 @@ function AdminRouting() {
 
   const open = (row) => {
     setEditing(row);
-    setDraftSort(row.sort_strategy?.source === "project" ? row.sort_strategy.value : "inherit");
-    setDraftModel(row.default_model?.source === "project" && row.default_model?.id ? row.default_model.id : "inherit");
+    setDraftSort(row.sort_strategy?.source === "user" ? row.sort_strategy.value : "inherit");
+    setDraftModel(row.default_model?.source === "user" && row.default_model?.id ? row.default_model.id : "inherit");
   };
 
-  const saveProject = async () => {
+  const saveAccount = async () => {
     setSaving(true);
     try {
-      await api(`/routing-policies/projects/${editing.project_id}`, {
+      await api(`/routing-policies/users/${editing.user_id}`, {
         method: "PUT",
         body: {
           sort_strategy: draftSort === "inherit" ? null : draftSort,
@@ -206,13 +206,13 @@ function AdminRouting() {
       <div className="page-head">
         <div>
           <h1>路由策略</h1>
-          <p>排序策略作用于模型端点。默认模型作用于未传入 model 的请求。生效顺序都是：项目级设置 → 全局默认 → 系统内置。系统内置的排序策略是价格优先，默认模型为空。</p>
+          <p>排序策略作用于模型端点。默认模型作用于未传入 model 的请求。生效顺序都是：账号设置 → 全局默认 → 系统内置。系统内置的排序策略是价格优先，默认模型为空。</p>
         </div>
       </div>
       {err ? <Alert type="error" showIcon message={err} style={{ marginBottom: 12 }} /> : null}
       <div className="panel">
         <h3>全局默认</h3>
-        <p className="hint">对所有未设置项目级策略的项目生效。价格优先按上游成本排序，不看对外售价。</p>
+        <p className="hint">对所有未单独设置的账号生效。价格优先按上游成本排序，不看对外售价。</p>
         <div className="toolbar">
           <Select style={{ width: 240 }} value={sort} options={sortChoices} onChange={setSort} />
           <Select
@@ -233,24 +233,24 @@ function AdminRouting() {
         <ModelNote model={view.global?.default_model} />
       </div>
       <div className="panel">
-        <h3>项目级覆盖</h3>
+        <h3>账号覆盖</h3>
         <Table
           className="compact-table"
           size="small"
-          rowKey="project_id"
-          dataSource={view.projects || []}
+          rowKey="user_id"
+          dataSource={view.users || []}
           pagination={false}
           columns={[
-            { title: "项目", dataIndex: "project_name" },
+            { title: "账号", dataIndex: "username" },
             {
               title: "排序策略",
-              render: (_, row) => `${sortText[row.sort_strategy?.value] || row.sort_strategy?.value}（${row.sort_strategy?.source === "project" ? "已覆盖" : sourceText(row.sort_strategy?.source)}）`,
+              render: (_, row) => `${sortText[row.sort_strategy?.value] || row.sort_strategy?.value}（${row.sort_strategy?.source === "user" ? "已覆盖" : sourceText(row.sort_strategy?.source)}）`,
             },
             {
               title: "默认模型",
               render: (_, row) => (
                 <span>
-                  {modelText(row.default_model)}（{row.default_model?.source === "project" ? "已覆盖" : sourceText(row.default_model?.source)}）
+                  {modelText(row.default_model)}（{row.default_model?.source === "user" ? "已覆盖" : sourceText(row.default_model?.source)}）
                   {" "}
                   <ModelNote model={row.default_model} />
                 </span>
@@ -261,10 +261,10 @@ function AdminRouting() {
           ]}
         />
       </div>
-      <Drawer title={editing ? editing.project_name : ""} width={680} open={!!editing} onClose={() => setEditing(null)}>
+      <Drawer title={editing ? editing.username : ""} width={680} open={!!editing} onClose={() => setEditing(null)}>
         {editing ? (
           <>
-            <p className="hint">选择“继承全局”会清除这一项的项目级覆盖。</p>
+            <p className="hint">选择“继承全局”会清除这个账号的覆盖。</p>
             <div className="panel">
               <h3>排序策略</h3>
               <Select
@@ -284,7 +284,7 @@ function AdminRouting() {
               />
               <div style={{ marginTop: 8 }}><ModelNote model={editing.default_model} /></div>
             </div>
-            <DrawerFooter onCancel={() => setEditing(null)} onOk={saveProject} okText={saving ? "保存中" : "保存"} />
+            <DrawerFooter onCancel={() => setEditing(null)} onOk={saveAccount} okText={saving ? "保存中" : "保存"} />
           </>
         ) : null}
       </Drawer>

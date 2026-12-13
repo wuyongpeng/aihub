@@ -32,16 +32,11 @@ func TestRoutingPoliciesDatabase(t *testing.T) {
 	if err := pg.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var prevProject *int64
-	_ = pg.Pool().QueryRow(ctx, `SELECT project_id FROM admin_users WHERE username='user'`).Scan(&prevProject)
 	var prevSort *string
 	var prevModel *int64
 	var prevBy *string
 	globalErr := pg.Pool().QueryRow(ctx, `SELECT sort_strategy, default_model_id, updated_by FROM routing_policies WHERE scope='global'`).Scan(&prevSort, &prevModel, &prevBy)
 	t.Cleanup(func() {
-		if prevProject != nil {
-			_, _ = pg.Pool().Exec(context.Background(), `UPDATE admin_users SET project_id=$1 WHERE username='user'`, *prevProject)
-		}
 		if globalErr != nil {
 			_, _ = pg.Pool().Exec(context.Background(), `DELETE FROM routing_policies WHERE scope='global'`)
 			return
@@ -61,20 +56,26 @@ func TestRoutingPoliciesDatabase(t *testing.T) {
 	userCookie := sign(secret, 2, "user", "user", time.Now().Add(time.Hour))
 
 	name := "zz-route-" + strconv.FormatInt(time.Now().UnixNano(), 10)
-	project := call(t, ts, adminCookie, http.MethodPost, "/projects", map[string]any{
-		"name": name, "status": "active", "rpm_limit": 10, "tpm_limit": 10, "concurrency_limit": 1,
-	})
-	pid := int64(project["id"].(float64))
+	var userCount int
+	if err := pg.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM admin_users WHERE username='user'`).Scan(&userCount); err != nil {
+		t.Fatal(err)
+	}
+	if userCount == 0 {
+		if err := pg.CreateAdmin(ctx, "user", "unused"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var userID int64
+	if err := pg.Pool().QueryRow(ctx, `SELECT id FROM admin_users WHERE username='user'`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		cctx := context.Background()
-		_, _ = pg.Pool().Exec(cctx, `UPDATE routing_policies SET default_model_id=NULL WHERE default_model_id IN (SELECT id FROM models WHERE alias=$1 OR alias=$2)`, name+"-a", name+"-b")
-		_, _ = pg.Pool().Exec(cctx, `DELETE FROM projects WHERE id=$1`, pid)
+		_, _ = pg.Pool().Exec(cctx, `DELETE FROM routing_policies WHERE scope='user' AND user_id=$1`, userID)
+		_, _ = pg.Pool().Exec(cctx, `DELETE FROM tokens WHERE user_id=$1 AND name='scoped'`, userID)
 		_, _ = pg.Pool().Exec(cctx, `DELETE FROM models WHERE alias=$1 OR alias=$2`, name+"-a", name+"-b")
 		_, _ = pg.Pool().Exec(cctx, `DELETE FROM providers WHERE name=$1 OR name=$2`, name+"-a", name+"-b")
 	})
-	if err := pg.SetConsoleProject(ctx, "user", pid); err != nil {
-		t.Fatal(err)
-	}
 	providerA := call(t, ts, adminCookie, http.MethodPost, "/providers", map[string]any{
 		"name": name + "-a", "protocol_family": "openai", "base_url": "http://127.0.0.1:9",
 		"upstream_key": "k", "supported_endpoints": []string{"chat"}, "status": "active",
@@ -100,7 +101,7 @@ func TestRoutingPoliciesDatabase(t *testing.T) {
 	idB := int64(modelB["id"].(float64))
 	enableModel(t, ts, adminCookie, modelA)
 	enableModel(t, ts, adminCookie, modelB)
-	call(t, ts, adminCookie, http.MethodPost, "/projects/"+strconv.FormatInt(pid, 10)+"/tokens", map[string]any{
+	call(t, ts, userCookie, http.MethodPost, "/tokens", map[string]any{
 		"name": "scoped", "model_scope_mode": "allowlist", "allowed_models": []string{name + "-a"},
 	})
 
@@ -124,21 +125,21 @@ func TestRoutingPoliciesDatabase(t *testing.T) {
 		"sort_strategy": "price", "default_model_id": idB,
 	})
 	listed := call(t, ts, adminCookie, http.MethodGet, "/routing-policies?page_size=100", nil)
-	row := findProject(t, listed, pid)
-	if row["sort_strategy"].(map[string]any)["source"] != "project" {
+	row := findAccount(t, listed, userID)
+	if row["sort_strategy"].(map[string]any)["source"] != "user" {
 		t.Fatalf("user override lost %#v", row)
 	}
 
-	call(t, ts, adminCookie, http.MethodPut, "/routing-policies/projects/"+strconv.FormatInt(pid, 10), map[string]any{
+	call(t, ts, adminCookie, http.MethodPut, "/routing-policies/users/"+strconv.FormatInt(userID, 10), map[string]any{
 		"sort_strategy": nil, "default_model_id": nil,
 	})
 	listed = call(t, ts, adminCookie, http.MethodGet, "/routing-policies?page_size=100", nil)
-	row = findProject(t, listed, pid)
+	row = findAccount(t, listed, userID)
 	model := row["default_model"].(map[string]any)
 	if model["source"] != "global" || int64(model["id"].(float64)) != idB {
 		t.Fatalf("inherit %#v", model)
 	}
-	call(t, ts, adminCookie, http.MethodPut, "/routing-policies/projects/"+strconv.FormatInt(pid, 10), map[string]any{
+	call(t, ts, adminCookie, http.MethodPut, "/routing-policies/users/"+strconv.FormatInt(userID, 10), map[string]any{
 		"sort_strategy": "price", "default_model_id": idA,
 	})
 	res = rawCall(t, ts, userCookie, http.MethodPut, "/routing-policies/self", map[string]any{
@@ -191,15 +192,15 @@ func enableModel(t *testing.T, ts *httptest.Server, cookie string, model map[str
 	call(t, ts, cookie, http.MethodPut, "/models/"+strconv.FormatInt(id, 10), model)
 }
 
-func findProject(t *testing.T, listed map[string]any, id int64) map[string]any {
+func findAccount(t *testing.T, listed map[string]any, id int64) map[string]any {
 	t.Helper()
-	for _, item := range listed["projects"].([]any) {
+	for _, item := range listed["users"].([]any) {
 		row := item.(map[string]any)
-		if int64(row["project_id"].(float64)) == id {
+		if int64(row["user_id"].(float64)) == id {
 			return row
 		}
 	}
-	t.Fatalf("project %d missing", id)
+	t.Fatalf("account %d missing", id)
 	return nil
 }
 

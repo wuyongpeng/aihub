@@ -14,16 +14,23 @@ import (
 
 func (a *API) listAllTokens(w http.ResponseWriter, r *http.Request) {
 	page, size := pageOf(r)
-	var projectID *int64
-	if v := r.URL.Query().Get("project_id"); v != "" {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || n <= 0 {
-			writeErr(w, 400, "invalid project_id")
+	var userID *int64
+	if requestRole(r) == "user" {
+		id, err := a.store.AccountID(r.Context(), requestUser(r))
+		if err != nil {
+			writeErr(w, 500, err.Error())
 			return
 		}
-		projectID = &n
+		userID = &id
+	} else if v := r.URL.Query().Get("user_id"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			writeErr(w, 400, "invalid user_id")
+			return
+		}
+		userID = &n
 	}
-	items, err := a.store.ListTokensFiltered(r.Context(), projectID, r.URL.Query().Get("status"))
+	items, err := a.store.ListTokensFiltered(r.Context(), userID, r.URL.Query().Get("status"))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -48,6 +55,10 @@ func (a *API) updateToken(w http.ResponseWriter, r *http.Request) {
 	before, err := a.store.GetToken(r.Context(), id)
 	if err != nil {
 		writeStoreErr(w, err)
+		return
+	}
+	if !a.canUseToken(r, before) {
+		writeErr(w, 404, "not found")
 		return
 	}
 	var req struct {
@@ -92,7 +103,11 @@ func (a *API) disableToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	before, _ := a.store.GetToken(r.Context(), id)
+	before, err := a.store.GetToken(r.Context(), id)
+	if err != nil || !a.canUseToken(r, before) {
+		writeErr(w, 404, "not found")
+		return
+	}
 	if err := a.store.DisableToken(r.Context(), id); err != nil {
 		a.audit(r, "token.disable", "token", strconv.FormatInt(id, 10), "error", publicToken(before), nil, err)
 		writeStoreErr(w, err)
@@ -108,7 +123,11 @@ func (a *API) deleteToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	before, _ := a.store.GetToken(r.Context(), id)
+	before, err := a.store.GetToken(r.Context(), id)
+	if err != nil || !a.canUseToken(r, before) {
+		writeErr(w, 404, "not found")
+		return
+	}
 	if err := a.store.DeleteToken(r.Context(), id); err != nil {
 		a.audit(r, "token.delete", "token", strconv.FormatInt(id, 10), "error", publicToken(before), nil, err)
 		writeStoreErr(w, err)

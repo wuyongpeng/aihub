@@ -107,7 +107,7 @@ TPM 结算：`SetActual` 记下真实 token，`Release` 把差额补进窗口。
 
 位置：`internal/webui/spa.go`。
 
-没有对应文件、路径里也没有点号时，直接把 `index.html` 写回去，状态码 200。不要把请求改成 `/index.html` 再交给 `http.FileServer`：它会 301 到 `./`，浏览器访问 `/projects` 时会被送回 `/`。
+没有对应文件、路径里也没有点号时，直接把 `index.html` 写回去，状态码 200。不要把请求改成 `/index.html` 再交给 `http.FileServer`：它会 301 到 `./`，浏览器访问 `/accounts` 时会被送回 `/`。
 
 ## 价格版本和令牌范围
 

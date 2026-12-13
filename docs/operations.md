@@ -18,7 +18,7 @@
 
 ## 数据库
 
-迁移在 `migrations/`，并复制到 `internal/store/migrations` 供进程嵌入。`001` 是初始结构，`002` 只加列和 `audit_logs`，不删除列，不改历史费用。已有库启动时会自动补 `002`。空库重建用 `scripts/rebuild-db.sh`，它会删掉并重建数据库，先停掉网关。
+迁移在 `migrations/`，并复制到 `internal/store/migrations` 供进程嵌入。`001` 是初始结构，`002` 只加列和 `audit_logs`，不删除列，不改历史费用。`006` 去掉项目表：演示令牌、终端用户、会话和调用记录会删除，归属改到登录账号。已有库启动时会自动补未执行的迁移。空库重建用 `scripts/rebuild-db.sh`，它会删掉并重建数据库，先停掉网关。
 
 ## 超时
 

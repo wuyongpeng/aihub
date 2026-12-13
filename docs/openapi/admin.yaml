@@ -96,50 +96,24 @@ paths:
         - $ref: "#/components/parameters/PageSize"
       responses:
         "200": {description: 分页列表, content: {application/json: {schema: {$ref: "#/components/schemas/Page"}}}}
-  /projects:
+  /accounts:
     get:
-      summary: 项目列表
+      summary: 账号列表
       responses:
-        "200": {description: 项目及计数}
-    post:
-      summary: 创建项目
-      responses:
-        "201": {description: 已创建}
-  /projects/{id}:
+        "200": {description: 账号、限流和计数}
+  /accounts/{id}:
     parameters:
       - $ref: "#/components/parameters/ID"
-    get:
-      summary: 项目详情
-      responses:
-        "200": {description: 项目}
     put:
-      summary: 更新项目
+      summary: 更新账号状态和限流
       responses:
         "200": {description: 已更新}
-  /projects/{id}/stats:
-    parameters:
-      - $ref: "#/components/parameters/ID"
-    get:
-      summary: 项目用量汇总
-      responses:
-        "200": {description: 汇总}
-  /projects/{id}/tokens:
-    parameters:
-      - $ref: "#/components/parameters/ID"
-    get:
-      summary: 项目下的令牌
-      responses:
-        "200": {description: 令牌列表}
-    post:
-      summary: 创建令牌
-      responses:
-        "201": {description: 明文只返回这一次}
   /tokens:
     get:
-      summary: 跨项目令牌
+      summary: 令牌列表
       parameters:
         - in: query
-          name: project_id
+          name: user_id
           schema: {type: integer}
         - in: query
           name: status
@@ -148,6 +122,10 @@ paths:
         - $ref: "#/components/parameters/PageSize"
       responses:
         "200": {description: 分页列表, content: {application/json: {schema: {$ref: "#/components/schemas/Page"}}}}
+    post:
+      summary: 创建令牌
+      responses:
+        "201": {description: 明文只返回这一次}
   /tokens/{id}:
     parameters:
       - $ref: "#/components/parameters/ID"
@@ -178,8 +156,7 @@ paths:
       summary: 终端用户
       parameters:
         - in: query
-          name: project_id
-          required: true
+          name: user_id
           schema: {type: integer}
         - in: query
           name: q

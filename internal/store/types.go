@@ -11,7 +11,7 @@ var ErrConflict = errors.New("conflict")
 var ErrOverlap = errors.New("price periods overlap")
 
 type Principal struct {
-	ProjectID      int64
+	UserID         int64
 	Name           string
 	TenantID       string
 	TokenID        int64
@@ -24,7 +24,7 @@ func (p *Principal) Expired(now time.Time) bool {
 	return p.ExpiresAt != nil && !p.ExpiresAt.After(now)
 }
 
-// ModelAllowed 在认证之后判断。all 放行该项目的全部模型；allowlist 为空则全部拒绝。
+// ModelAllowed 在认证之后判断。all 放行该账号可用的全部模型；allowlist 为空则全部拒绝。
 func (p *Principal) ModelAllowed(model string) bool {
 	mode := p.ModelScopeMode
 	if mode == "" || mode == "all" {
@@ -88,17 +88,15 @@ type PublicModel struct {
 	OwnedBy string
 }
 
-type Project struct {
+type Account struct {
 	ID           int64     `json:"id"`
-	Name         string    `json:"name"`
-	Description  string    `json:"description"`
+	Username     string    `json:"username"`
+	Role         string    `json:"role"`
 	Status       string    `json:"status"`
 	RPMLimit     int       `json:"rpm_limit"`
 	TPMLimit     int       `json:"tpm_limit"`
 	Concurrency  int       `json:"concurrency_limit"`
-	TenantID     *string   `json:"tenant_id"`
 	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
 	TokenCount   int64     `json:"token_count"`
 	EndUserCount int64     `json:"end_user_count"`
 	Requests     int64     `json:"requests"`
@@ -108,8 +106,8 @@ type Project struct {
 
 type Token struct {
 	ID             int64      `json:"id"`
-	ProjectID      int64      `json:"project_id"`
-	ProjectName    string     `json:"project_name,omitempty"`
+	UserID         int64      `json:"user_id"`
+	Username       string     `json:"username,omitempty"`
 	Prefix         string     `json:"prefix"`
 	Name           string     `json:"name"`
 	Status         string     `json:"status"`
@@ -208,8 +206,8 @@ type ModelInput struct {
 
 type EndUserRow struct {
 	ID             int64      `json:"id"`
-	ProjectID      int64      `json:"project_id"`
-	ProjectName    string     `json:"project_name"`
+	UserID         int64      `json:"user_id"`
+	Username       string     `json:"username"`
 	ExternalUserID string     `json:"external_user_id"`
 	CreatedAt      time.Time  `json:"created_at"`
 	FirstSeenAt    *time.Time `json:"first_seen_at"`
@@ -224,7 +222,7 @@ type EndUserRow struct {
 
 type SessionRow struct {
 	ID                int64     `json:"id"`
-	ProjectID         int64     `json:"project_id"`
+	UserID            int64     `json:"user_id"`
 	EndUserID         *int64    `json:"end_user_id"`
 	ExternalSessionID string    `json:"external_session_id"`
 	FirstSeenAt       time.Time `json:"first_seen_at"`
@@ -238,8 +236,8 @@ type UsageRow struct {
 	ID                   int64           `json:"id"`
 	RequestID            string          `json:"request_id"`
 	Protocol             string          `json:"protocol"`
-	ProjectID            *int64          `json:"project_id"`
-	ProjectName          string          `json:"project_name"`
+	UserID               *int64          `json:"user_id"`
+	Username             string          `json:"username"`
 	EndUserID            *int64          `json:"end_user_id"`
 	ExternalUserID       string          `json:"external_user_id"`
 	SessionID            *string         `json:"session_id"`
@@ -285,7 +283,7 @@ type UsageRow struct {
 }
 
 type UsageFilter struct {
-	ProjectID  *int64
+	UserID     *int64
 	EndUserID  *int64
 	SessionID  string
 	ModelAlias string
@@ -335,12 +333,12 @@ type Overview struct {
 	From               time.Time     `json:"from"`
 	To                 time.Time     `json:"to"`
 	Summary            Summary       `json:"summary"`
-	ByProject          []Bucket      `json:"by_project"`
+	ByUser             []Bucket      `json:"by_user"`
 	ByModel            []Bucket      `json:"by_model"`
 	ByProtocol         []Bucket      `json:"by_protocol"`
 	ByError            []ErrorBucket `json:"by_error"`
 	Trend              []TrendPoint  `json:"trend"`
-	ActiveProjects     int64         `json:"active_projects"`
+	ActiveUsers        int64         `json:"active_users"`
 	AvailableModels    int64         `json:"available_models"`
 	AvailableProviders int64         `json:"available_providers"`
 	Recent             []UsageRow    `json:"recent"`
