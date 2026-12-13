@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"aihub/internal/auth"
@@ -362,6 +363,26 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if in.UpstreamKey == "" {
+		writeErr(w, 400, "api key is required")
+		return
+	}
+	if in.ProtocolFamily == "" {
+		in.ProtocolFamily, in.SupportedEndpoints = detectProviderProtocol(r.Context(), in.BaseURL, in.UpstreamKey)
+		in.SupportsResponses = false
+	}
+	if in.TimeoutFirstByteMs == 0 {
+		in.TimeoutFirstByteMs = 30000
+	}
+	if in.TimeoutIdleMs == 0 {
+		in.TimeoutIdleMs = 60000
+	}
+	if in.TimeoutTotalMs == 0 {
+		in.TimeoutTotalMs = 300000
+	}
+	if in.Status == "" {
+		in.Status = "active"
+	}
 	got, err := a.store.CreateProvider(r.Context(), in)
 	if err != nil {
 		a.audit(r, "provider.create", "provider", "", "error", nil, nil, err)
@@ -380,6 +401,34 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request) {
 	in, ok := decodeProvider(w, r)
 	if !ok {
 		return
+	}
+	current, found, err := a.providerByID(r.Context(), id)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if !found {
+		writeErr(w, 404, "not found")
+		return
+	}
+	if in.ProtocolFamily == "" {
+		in.ProtocolFamily = current.ProtocolFamily
+	}
+	if len(in.SupportedEndpoints) == 0 {
+		in.SupportedEndpoints = current.SupportedEndpoints
+		in.SupportsResponses = current.SupportsResponses
+	}
+	if in.TimeoutFirstByteMs == 0 {
+		in.TimeoutFirstByteMs = current.TimeoutFirstByteS * 1000
+	}
+	if in.TimeoutIdleMs == 0 {
+		in.TimeoutIdleMs = current.TimeoutIdleS * 1000
+	}
+	if in.TimeoutTotalMs == 0 {
+		in.TimeoutTotalMs = current.TimeoutTotalS * 1000
+	}
+	if in.Status == "" {
+		in.Status = current.Status
 	}
 	got, err := a.store.UpdateProvider(r.Context(), id, in)
 	if err != nil {
@@ -636,11 +685,11 @@ func decodeProvider(w http.ResponseWriter, r *http.Request) (store.ProviderInput
 		writeErr(w, 400, "name and base_url are required")
 		return store.ProviderInput{}, false
 	}
-	if req.ProtocolFamily != "openai" && req.ProtocolFamily != "anthropic" {
+	if req.ProtocolFamily != "" && req.ProtocolFamily != "openai" && req.ProtocolFamily != "anthropic" {
 		writeErr(w, 400, "protocol_family must be openai or anthropic")
 		return store.ProviderInput{}, false
 	}
-	if len(req.SupportedEndpoints) == 0 {
+	if len(req.SupportedEndpoints) == 0 && req.ProtocolFamily != "" {
 		if req.ProtocolFamily == "anthropic" {
 			req.SupportedEndpoints = []string{"messages"}
 		} else if req.SupportsResponses {
@@ -672,9 +721,9 @@ func decodeProvider(w http.ResponseWriter, r *http.Request) (store.ProviderInput
 	}
 	for _, s := range secs {
 		if *s.n == 0 {
-			*s.n = s.def
+			continue
 		}
-		if *s.n <= 0 || *s.n > 600 {
+		if *s.n < 0 || *s.n > 600 {
 			writeErr(w, 400, s.name+" must be between 1 and 600 seconds")
 			return store.ProviderInput{}, false
 		}
@@ -705,6 +754,38 @@ func decodeModel(w http.ResponseWriter, r *http.Request) (store.ModelInput, bool
 		return store.ModelInput{}, false
 	}
 	return req, true
+}
+
+func (a *API) providerByID(ctx context.Context, id int64) (store.Provider, bool, error) {
+	items, err := a.store.ListProviders(ctx)
+	if err != nil {
+		return store.Provider{}, false, err
+	}
+	for _, item := range items {
+		if item.ID == id {
+			return item, true, nil
+		}
+	}
+	return store.Provider{}, false, nil
+}
+
+func detectProviderProtocol(ctx context.Context, base, key string) (string, []string) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	order := []string{"openai", "anthropic"}
+	if strings.Contains(strings.ToLower(base), "anthropic") {
+		order = []string{"anthropic", "openai"}
+	}
+	for _, family := range order {
+		_, unsupported, err := fetchUpstreamModels(ctx, family, base, key, "probe")
+		if err == nil && !unsupported {
+			if family == "anthropic" {
+				return family, []string{"messages"}
+			}
+			return family, []string{"chat"}
+		}
+	}
+	return "openai", []string{"chat"}
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {

@@ -36,13 +36,26 @@ func (a *API) fetchProviderModels(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	if status != "active" {
-		writeErr(w, 400, "只列出启用中的供应商")
-		return
-	}
+	_ = status
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(req.TimeoutMS)*time.Millisecond)
 	defer cancel()
 	items, unsupported, fetchErr := fetchUpstreamModels(ctx, family, base, key, slug)
+	if fetchErr != nil || unsupported {
+		other := "anthropic"
+		if family == "anthropic" {
+			other = "openai"
+		}
+		altItems, altUnsupported, altErr := fetchUpstreamModels(ctx, other, base, key, slug)
+		if altErr == nil && !altUnsupported {
+			family = other
+			items, unsupported, fetchErr = altItems, false, nil
+			endpoints := []string{"chat"}
+			if family == "anthropic" {
+				endpoints = []string{"messages"}
+			}
+			_ = a.store.SetProviderProtocol(r.Context(), id, family, endpoints)
+		}
+	}
 	reason := ""
 	if fetchErr != nil {
 		reason = fetchErr.Error()

@@ -1,21 +1,18 @@
 import React, { useEffect, useState } from "react";
-import { Alert, Button, Drawer, Form, Input, InputNumber, Popconfirm, Select, Space, Table, message } from "antd";
+import { Alert, Button, Drawer, Form, Input, Popconfirm, Select, Space, Table, message } from "antd";
 import { api } from "../api";
 import { DrawerFooter, StatusTag, drawerWidth } from "../ui";
 
-const blank = {
-  protocol_family: "openai",
-  status: "active",
-  timeout_first_byte_s: 30,
-  timeout_idle_s: 60,
-  timeout_total_s: 300,
-  supported_endpoints: ["chat"],
-};
+const blank = { status: "active" };
 
 export default function Providers() {
   const [items, setItems] = useState([]);
   const [err, setErr] = useState("");
   const [editing, setEditing] = useState(null);
+  const [listing, setListing] = useState(null);
+  const [models, setModels] = useState([]);
+  const [listErr, setListErr] = useState("");
+  const [listLoading, setListLoading] = useState(false);
   const [form] = Form.useForm();
 
   const load = () => api("/providers").then((d) => setItems(d.items || [])).catch((e) => setErr(e.message));
@@ -27,12 +24,28 @@ export default function Providers() {
     form.setFieldsValue(value);
   };
 
+  const fetchModels = async (row) => {
+    setListing(row);
+    setModels([]);
+    setListErr("");
+    setListLoading(true);
+    try {
+      const d = await api(`/providers/${row.id}/model-list`, { method: "POST", body: { timeout_ms: 15000 } });
+      setModels(d.items || []);
+      if (!d.ok) setListErr(d.error || "读取失败");
+    } catch (e) {
+      setListErr(e.message);
+    } finally {
+      setListLoading(false);
+    }
+  };
+
   return (
     <div className="page">
       <div className="page-head">
         <div>
           <h1>供应商</h1>
-          <p>连接地址、支持的端点、超时是三件不同的事。端点决定这条上游接受哪种协议；超时按秒填写，各自必须大于 0。留空密钥表示保持原值。连接测试失败不会改启用状态。</p>
+          <p>新建时填写名称、连接地址和 API Key。协议由网关按上游接口识别。模型列表从上游读取，读不到时会显示具体原因。</p>
         </div>
         <Button type="primary" onClick={() => open(null)}>新建</Button>
       </div>
@@ -46,17 +59,16 @@ export default function Providers() {
         tableLayout="fixed"
         columns={[
           { title: "名称", dataIndex: "name", width: 180 },
-          { title: "协议族", dataIndex: "protocol_family", width: 110 },
-          { title: "端点", dataIndex: "supported_endpoints", width: 180, render: (v) => (v || []).join(", ") || "—" },
           { title: "模型数", dataIndex: "model_count", width: 80 },
           { title: "地址", dataIndex: "base_url", ellipsis: true },
           { title: "上游密钥", dataIndex: "upstream_key_masked", width: 120 },
           { title: "状态", dataIndex: "status", width: 90, render: (v) => <StatusTag value={v} /> },
           {
             title: "操作",
-            width: 140,
+            width: 260,
             render: (_, row) => (
               <Space size={4}>
+                <Button size="small" onClick={() => fetchModels(row)}>模型列表</Button>
                 <Button size="small" onClick={() => open(row)}>编辑</Button>
                 <Button size="small" onClick={async () => {
                   try {
@@ -95,33 +107,48 @@ export default function Providers() {
           initialValues={editing || blank}
           onFinish={async (v) => {
             try {
-              if (editing.id) await api(`/providers/${editing.id}`, { method: "PUT", body: v });
-              else await api("/providers", { method: "POST", body: v });
+              const body = { name: v.name, base_url: v.base_url, upstream_key: v.upstream_key, status: v.status };
+              if (editing.id) await api(`/providers/${editing.id}`, { method: "PUT", body });
+              else await api("/providers", { method: "POST", body });
               setEditing(null);
               load();
             } catch (e) { message.error(e.message); }
           }}
         >
           <Form.Item name="name" label="名称" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="protocol_family" label="协议族" rules={[{ required: true }]}>
-            <Select options={[{ value: "openai", label: "openai" }, { value: "anthropic", label: "anthropic" }]} />
-          </Form.Item>
-          <Form.Item name="base_url" label="连接地址" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="supported_endpoints" label="支持的端点" rules={[{ required: true }]}>
-            <Select mode="multiple" options={["chat", "responses", "messages"].map((v) => ({ value: v, label: v }))} />
-          </Form.Item>
+          <Form.Item name="base_url" label="连接地址" rules={[{ required: true }]}><Input placeholder="https://api.example.com" /></Form.Item>
           <Form.Item name="upstream_key" label={editing?.id ? "API Key（留空则保持原值）" : "API Key"} rules={editing?.id ? [] : [{ required: true }]}>
             <Input.Password />
           </Form.Item>
-          <Space size={12} wrap>
-            <Form.Item name="timeout_first_byte_s" label="首包超时（秒）"><InputNumber min={1} max={600} /></Form.Item>
-            <Form.Item name="timeout_idle_s" label="空闲超时（秒）"><InputNumber min={1} max={600} /></Form.Item>
-            <Form.Item name="timeout_total_s" label="总超时（秒）"><InputNumber min={1} max={600} /></Form.Item>
-          </Space>
-          <Form.Item name="status" label="状态">
-            <Select options={[{ value: "active", label: "启用" }, { value: "disabled", label: "停用" }]} />
-          </Form.Item>
+          {editing?.id ? (
+            <Form.Item name="status" label="状态">
+              <Select options={[{ value: "active", label: "启用" }, { value: "disabled", label: "停用" }]} />
+            </Form.Item>
+          ) : null}
         </Form>
+      </Drawer>
+
+      <Drawer
+        title={listing ? `${listing.name} 的模型列表` : "模型列表"}
+        width={drawerWidth}
+        open={!!listing}
+        onClose={() => setListing(null)}
+        extra={listing ? <Button loading={listLoading} onClick={() => fetchModels(listing)}>重试</Button> : null}
+      >
+        {listErr ? <Alert type="error" showIcon message={listErr} style={{ marginBottom: 12 }} /> : null}
+        <Table
+          size="small"
+          rowKey="upstream_model"
+          loading={listLoading}
+          pagination={false}
+          dataSource={models}
+          columns={[
+            { title: "上游模型名", dataIndex: "upstream_model" },
+            { title: "对外 ID", dataIndex: "public_id" },
+            { title: "作者", dataIndex: "vendor", render: (v) => v || "—" },
+            { title: "是否已添加", dataIndex: "exists", width: 110, render: (v) => (v ? "已存在" : "未添加") },
+          ]}
+        />
       </Drawer>
     </div>
   );

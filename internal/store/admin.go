@@ -470,6 +470,26 @@ func (s *PG) UpdateProvider(ctx context.Context, id int64, in ProviderInput) (Pr
 	return p, err
 }
 
+func (s *PG) SetProviderProtocol(ctx context.Context, id int64, family string, endpoints []string) error {
+	supports := false
+	for _, ep := range endpoints {
+		if ep == "responses" {
+			supports = true
+		}
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE providers SET protocol_family=$2, supports_responses=$3, supported_endpoints=$4, updated_at=now()
+		WHERE id=$1
+	`, id, family, supports, endpoints)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *PG) DeleteProvider(ctx context.Context, id int64) error {
 	var n int
 	if err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM model_routes WHERE provider_id=$1`, id).Scan(&n); err != nil {
