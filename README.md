@@ -129,8 +129,10 @@ TPM 在请求前按正文长度估算预占（rune 数 / 4，至少 1）。请�
 make deps          # postgres:16 与 redis:7，端口 5432 / 6379
 make mock          # 另开一个终端，:9090
 make seed          # 管理员、普通用户、420 条调用记录
-make run           # :8080，Makefile 会带上演示用的主密钥
+make run           # :8080。若本机已有 PostgreSQL 或 Redis 容器，自动改用它们
 ```
+
+`make run` 会先执行 `scripts/detect-deps.sh`。发现 PostgreSQL 容器时，使用它映射出来的地址，并在需要时创建数据库 `aigw`。发现 Redis 容器时，使用它映射出来的地址和密码。已经设置的 `AIGW_DATABASE_DSN` 或 `AIGW_REDIS_ADDR` 保持不变。没有 Docker，或没有对应容器时，继续用 `config.yaml`。
 
 `make seed` 和 `make run` 使用 Makefile 里的演示主密钥。自己跑时也可以导出：
 
