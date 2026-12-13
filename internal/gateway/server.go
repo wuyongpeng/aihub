@@ -1,0 +1,501 @@
+// Package gateway 是对外的三种 LLM 协议入口。
+// 热路径只做认证、限流、转发；用量记录丢进内存队列，不在请求里写数据库。
+package gateway
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"aihub/internal/apierr"
+	"aihub/internal/auth"
+	"aihub/internal/breaker"
+	"aihub/internal/proxy"
+	"aihub/internal/ratelimit"
+	"aihub/internal/store"
+	"aihub/internal/usage"
+
+	"github.com/go-chi/chi/v5"
+)
+
+type UsageSink interface {
+	Enqueue(usage.Record)
+}
+
+type Pinger interface {
+	Ping(ctx context.Context) error
+}
+
+type Server struct {
+	store       store.GatewayStore
+	limiter     *ratelimit.Limiter
+	proxy       *proxy.Proxy
+	usage       UsageSink
+	redis       Pinger
+	log         *slog.Logger
+	maxBody     int64
+	cacheTTL    time.Duration
+	limitsTTL   time.Duration
+	forwardMock bool
+
+	mu     sync.Mutex
+	models map[string]modelCache
+	limits map[int64]limitCache
+}
+
+type modelCache struct {
+	model store.ResolvedModel
+	price *store.Price
+	exp   time.Time
+}
+
+type limitCache struct {
+	lim store.Limits
+	exp time.Time
+}
+
+func New(st store.GatewayStore, limiter *ratelimit.Limiter, br *breaker.Breaker, sink UsageSink, redis Pinger, log *slog.Logger, keepalive time.Duration, cacheTTL time.Duration, maxBody int64, forwardMock bool) *Server {
+	if log == nil {
+		log = slog.Default()
+	}
+	if maxBody <= 0 {
+		maxBody = 8 << 20
+	}
+	return &Server{
+		store: st, limiter: limiter, proxy: proxy.New(br, log, keepalive), usage: sink, redis: redis, log: log,
+		maxBody: maxBody, cacheTTL: cacheTTL, limitsTTL: cacheTTL, forwardMock: forwardMock,
+		models: map[string]modelCache{}, limits: map[int64]limitCache{},
+	}
+}
+
+// SetLimitsCache 单独控制限流参数缓存。后台改 RPM/TPM/并发后，最迟在该时间后生效。
+func (s *Server) SetLimitsCache(d time.Duration) {
+	if d > 0 {
+		s.limitsTTL = d
+	}
+}
+
+func (s *Server) Routes(r chi.Router) {
+	r.Get("/healthz", s.healthz)
+	r.Post("/v1/chat/completions", s.handleChat)
+	r.Post("/v1/responses", s.handleResponses)
+	r.Post("/v1/messages", s.handleMessages)
+	r.Get("/v1/models", s.listModels)
+}
+
+func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
+	s.handle(w, r, "chat")
+}
+func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
+	s.handle(w, r, "responses")
+}
+func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
+	s.handle(w, r, "messages")
+}
+
+type trackWriter struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (t *trackWriter) WriteHeader(code int) {
+	t.wrote = true
+	t.ResponseWriter.WriteHeader(code)
+}
+func (t *trackWriter) Write(b []byte) (int, error) {
+	t.wrote = true
+	return t.ResponseWriter.Write(b)
+}
+func (t *trackWriter) Flush() {
+	if f, ok := t.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+func (t *trackWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
+
+func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string) {
+	started := time.Now()
+	reqID := auth.RequestID(r)
+	w.Header().Set("X-Request-Id", reqID)
+	tw := &trackWriter{ResponseWriter: w}
+	log := s.log.With("request_id", reqID, "protocol", protocol)
+
+	rec := usage.Record{
+		RequestID: reqID,
+		Protocol:  protocol,
+		Status:    "error",
+		ErrorCode: apierr.Internal,
+		CreatedAt: started,
+		IsStream:  false,
+	}
+	var lease *ratelimit.Lease
+	defer func() {
+		if lease != nil {
+			lease.Release()
+		}
+	}()
+	defer func() {
+		if p := recover(); p != nil {
+			log.Error("panic", "err", p)
+			rec.Status = "error"
+			rec.ErrorCode = apierr.Internal
+			rec.HTTPStatus = apierr.Status(apierr.Internal)
+			if !tw.wrote {
+				apierr.Write(tw, protocol, apierr.Internal, "internal error", reqID)
+			}
+		}
+		rec.TotalDurationMs = time.Since(started).Milliseconds()
+		if s.usage != nil {
+			s.usage.Enqueue(rec)
+		}
+		log.Info("request",
+			"status", rec.Status,
+			"http_status", rec.HTTPStatus,
+			"error_code", rec.ErrorCode,
+			"model", rec.ModelAlias,
+			"app_id", rec.ApplicationID,
+			"duration_ms", rec.TotalDurationMs,
+			"stream", rec.IsStream,
+		)
+	}()
+
+	key := auth.ExtractKey(r, protocol)
+	if key == "" {
+		s.fail(tw, &rec, protocol, apierr.InvalidAPIKey, "Invalid API key", reqID)
+		return
+	}
+	principal, err := s.store.Authenticate(r.Context(), auth.HashKey(key))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.fail(tw, &rec, protocol, apierr.InvalidAPIKey, "Invalid API key", reqID)
+			return
+		}
+		log.Error("auth lookup", "err", err)
+		s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
+		return
+	}
+	rec.ApplicationID = &principal.ApplicationID
+	rec.TenantID = principal.TenantID
+
+	body, err := readBody(tw, r, s.maxBody)
+	if err != nil {
+		s.fail(tw, &rec, protocol, apierr.InvalidRequest, "invalid request body", reqID)
+		return
+	}
+	modelName, stream, ok := parseModel(body)
+	if !ok {
+		s.fail(tw, &rec, protocol, apierr.InvalidRequest, "request body must be JSON", reqID)
+		return
+	}
+	rec.IsStream = stream
+	rec.ModelAlias = modelName
+	if modelName == "" {
+		s.fail(tw, &rec, protocol, apierr.InvalidRequest, "model is required", reqID)
+		return
+	}
+
+	if ext := r.Header.Get("X-End-User-Id"); ext != "" {
+		if len(ext) > 128 {
+			s.fail(tw, &rec, protocol, apierr.InvalidRequest, "X-End-User-Id is too long", reqID)
+			return
+		}
+		id, err := s.store.UpsertEndUser(r.Context(), principal.ApplicationID, ext)
+		if err != nil {
+			log.Warn("upsert end user", "err", err)
+		} else {
+			rec.EndUserID = &id
+		}
+	}
+	if sid := r.Header.Get("X-Session-Id"); sid != "" {
+		if len(sid) > 128 {
+			s.fail(tw, &rec, protocol, apierr.InvalidRequest, "X-Session-Id is too long", reqID)
+			return
+		}
+		rec.SessionID = sid
+		if err := s.store.UpsertSession(r.Context(), principal.ApplicationID, rec.EndUserID, sid); err != nil {
+			log.Warn("upsert session", "err", err)
+		}
+	}
+
+	resolved, price, err := s.model(r.Context(), modelName)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.fail(tw, &rec, protocol, apierr.ModelNotFound, "Model not found: "+modelName, reqID)
+			return
+		}
+		log.Error("resolve model", "err", err)
+		s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
+		return
+	}
+	if !contains(resolved.Protocols, protocol) {
+		s.fail(tw, &rec, protocol, apierr.ProtocolNotSupportedForModel,
+			"protocol "+protocol+" is not enabled for model "+modelName+"; available: "+join(resolved.Protocols), reqID)
+		return
+	}
+	if len(resolved.Routes) == 0 {
+		s.fail(tw, &rec, protocol, apierr.UpstreamError, "model has no active upstream", reqID)
+		return
+	}
+
+	limits, err := s.appLimits(r.Context(), principal.ApplicationID)
+	if err != nil {
+		log.Error("load limits", "err", err)
+		s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
+		return
+	}
+	estimate := estimateTokens(body)
+	if s.limiter != nil {
+		lease, err = s.limiter.Acquire(r.Context(), principal.ApplicationID, ratelimit.Limits{
+			RPM: limits.RPM, TPM: limits.TPM, Concurrency: limits.Concurrency,
+		}, estimate, reqID)
+		if err != nil {
+			code := apierr.RateLimitExceeded
+			msg := "Rate limit exceeded"
+			if errors.Is(err, ratelimit.ErrConcurrency) {
+				code = apierr.ConcurrencyExceeded
+				msg = "Concurrency limit exceeded"
+			}
+			s.fail(tw, &rec, protocol, code, msg, reqID)
+			return
+		}
+	}
+
+	routes := make([]proxy.Route, 0, len(resolved.Routes))
+	for _, rt := range resolved.Routes {
+		routes = append(routes, proxy.Route{
+			ProviderID:        rt.ProviderID,
+			ProviderName:      rt.ProviderName,
+			ProtocolFamily:    rt.ProtocolFamily,
+			SupportsResponses: rt.SupportsResponses,
+			BaseURL:           rt.BaseURL,
+			APIKey:            rt.APIKey,
+			UpstreamModel:     rt.UpstreamModel,
+			FirstByteTimeout:  rt.FirstByte,
+			IdleTimeout:       rt.Idle,
+			TotalTimeout:      rt.Total,
+		})
+	}
+	out := s.proxy.Serve(proxy.Input{
+		Context:            r.Context(),
+		Response:           tw,
+		Protocol:           protocol,
+		Body:               body,
+		ModelAlias:         modelName,
+		RequestID:          reqID,
+		Header:             r.Header,
+		Routes:             routes,
+		Started:            started,
+		ForwardMockHeaders: s.forwardMock,
+	})
+	fillRecord(&rec, out, price)
+	if lease != nil {
+		if n, ok := billable(out.InputTokens, out.OutputTokens, out.TotalTokens); ok {
+			lease.SetActual(n)
+		}
+	}
+}
+
+func (s *Server) fail(w http.ResponseWriter, rec *usage.Record, protocol, code, msg, reqID string) {
+	rec.Status = "error"
+	rec.ErrorCode = code
+	rec.HTTPStatus = apierr.Status(code)
+	apierr.Write(w, protocol, code, msg, reqID)
+}
+
+func fillRecord(rec *usage.Record, out proxy.Output, price *store.Price) {
+	rec.Provider = out.Provider
+	rec.UpstreamModel = out.UpstreamModel
+	rec.UpstreamRequestID = out.UpstreamRequestID
+	rec.IsStream = out.Stream
+	rec.RetryCount = out.RetryCount
+	rec.ClientDisconnected = out.ClientDisconnected
+	rec.HTTPStatus = out.HTTPStatus
+	rec.FinishReason = out.FinishReason
+	rec.InputTokens = out.InputTokens
+	rec.OutputTokens = out.OutputTokens
+	rec.TotalTokens = usage.Sum(out.InputTokens, out.OutputTokens, out.TotalTokens)
+	rec.GatewayTTFTMs = usage.MsPtr(out.GatewayTTFT, out.HasGatewayTTFT)
+	rec.UpstreamTTFTMs = usage.MsPtr(out.UpstreamTTFT, out.HasUpstreamTTFT)
+	rec.UpstreamFirstContent = usage.MsPtr(out.FirstContent, out.HasFirstContent)
+	if out.ChunkGapAvg > 0 || out.ChunkGapMax > 0 {
+		rec.ChunkGapAvgMs = usage.MsPtr(out.ChunkGapAvg, true)
+		rec.ChunkGapMaxMs = usage.MsPtr(out.ChunkGapMax, true)
+	}
+	if price != nil {
+		rec.InputPrice = &price.Input
+		rec.OutputPrice = &price.Output
+		rec.Cost = usage.Cost(rec.InputTokens, rec.OutputTokens, price.Input, price.Output)
+	}
+	if out.ErrorCode == "" {
+		rec.Status = "success"
+		rec.ErrorCode = ""
+		if rec.HTTPStatus == 0 {
+			rec.HTTPStatus = http.StatusOK
+		}
+		return
+	}
+	rec.Status = "error"
+	rec.ErrorCode = out.ErrorCode
+	if rec.HTTPStatus == 0 {
+		rec.HTTPStatus = apierr.Status(out.ErrorCode)
+	}
+}
+
+func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
+	reqID := auth.RequestID(r)
+	w.Header().Set("X-Request-Id", reqID)
+	key := auth.ExtractKey(r, "chat")
+	if key == "" {
+		apierr.Write(w, "chat", apierr.InvalidAPIKey, "Invalid API key", reqID)
+		return
+	}
+	if _, err := s.store.Authenticate(r.Context(), auth.HashKey(key)); err != nil {
+		apierr.Write(w, "chat", apierr.InvalidAPIKey, "Invalid API key", reqID)
+		return
+	}
+	models, err := s.store.ListModels(r.Context())
+	if err != nil {
+		apierr.Write(w, "chat", apierr.Internal, "internal error", reqID)
+		return
+	}
+	type item struct {
+		ID      string `json:"id"`
+		Object  string `json:"object"`
+		OwnedBy string `json:"owned_by"`
+	}
+	data := make([]item, 0, len(models))
+	for _, m := range models {
+		data = append(data, item{ID: m.ID, Object: "model", OwnedBy: m.OwnedBy})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
+}
+
+func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	dbErr := s.store.Ping(ctx)
+	var redisErr error
+	if s.redis != nil {
+		redisErr = s.redis.Ping(ctx)
+	} else {
+		redisErr = errors.New("redis not configured")
+	}
+	status := "ok"
+	code := http.StatusOK
+	if dbErr != nil {
+		status = "error"
+		code = http.StatusServiceUnavailable
+	} else if redisErr != nil {
+		// Redis 故障时网关仍可降级服务，健康检查返回 200 + degraded，避免被编排系统直接摘掉。
+		status = "degraded"
+	}
+	writeJSON(w, code, map[string]string{
+		"status":   status,
+		"database": healthText(dbErr),
+		"redis":    healthText(redisErr),
+	})
+}
+
+func healthText(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	return "error"
+}
+
+func (s *Server) model(ctx context.Context, alias string) (*store.ResolvedModel, *store.Price, error) {
+	if s.cacheTTL > 0 {
+		s.mu.Lock()
+		if c, ok := s.models[alias]; ok && time.Now().Before(c.exp) {
+			s.mu.Unlock()
+			m := c.model
+			return &m, c.price, nil
+		}
+		s.mu.Unlock()
+	}
+	m, err := s.store.ResolveModel(ctx, alias)
+	if err != nil {
+		return nil, nil, err
+	}
+	var price *store.Price
+	if m.ID != 0 {
+		p, ok, err := s.store.CurrentPrice(ctx, m.ID, time.Now())
+		if err != nil {
+			return nil, nil, err
+		}
+		if ok {
+			price = &p
+		}
+	}
+	if s.cacheTTL > 0 {
+		cp := *m
+		cp.Routes = append([]store.Route(nil), m.Routes...)
+		s.mu.Lock()
+		s.models[alias] = modelCache{model: cp, price: price, exp: time.Now().Add(s.cacheTTL)}
+		s.mu.Unlock()
+	}
+	return m, price, nil
+}
+
+func (s *Server) appLimits(ctx context.Context, appID int64) (store.Limits, error) {
+	if s.limitsTTL > 0 {
+		s.mu.Lock()
+		if c, ok := s.limits[appID]; ok && time.Now().Before(c.exp) {
+			s.mu.Unlock()
+			return c.lim, nil
+		}
+		s.mu.Unlock()
+	}
+	lim, err := s.store.Limits(ctx, appID)
+	if err != nil {
+		return store.Limits{}, err
+	}
+	if s.limitsTTL > 0 {
+		s.mu.Lock()
+		s.limits[appID] = limitCache{lim: lim, exp: time.Now().Add(s.limitsTTL)}
+		s.mu.Unlock()
+	}
+	return lim, nil
+}
+
+func estimateTokens(body []byte) int64 {
+	n := int64(utf8.RuneCount(body) / 4)
+	if n < 1 {
+		return 1
+	}
+	return n
+}
+
+func billable(in, out, total *int64) (int64, bool) {
+	if in != nil && out != nil {
+		return *in + *out, true
+	}
+	if total != nil {
+		return *total, true
+	}
+	return 0, false
+}
+
+func contains(ss []string, v string) bool {
+	for _, s := range ss {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+func join(ss []string) string {
+	if len(ss) == 0 {
+		return "none"
+	}
+	out := ss[0]
+	for _, s := range ss[1:] {
+		out += ", " + s
+	}
+	return out
+}

@@ -1,0 +1,345 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"aihub/internal/auth"
+	"aihub/internal/breaker"
+	"aihub/internal/ratelimit"
+	"aihub/internal/store"
+	"aihub/internal/usage"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/go-chi/chi/v5"
+	"github.com/redis/go-redis/v9"
+)
+
+type sink struct {
+	mu   sync.Mutex
+	rows []usage.Record
+}
+
+func (s *sink) Enqueue(r usage.Record) {
+	s.mu.Lock()
+	s.rows = append(s.rows, r)
+	s.mu.Unlock()
+}
+
+func (s *sink) last() usage.Record {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rows[len(s.rows)-1]
+}
+
+type pinger struct{ err error }
+
+func (p pinger) Ping(context.Context) error { return p.err }
+
+func TestGatewayAuthErrorShapeAndRequestID(t *testing.T) {
+	ts, _, _ := boot(t, func(w http.ResponseWriter, r *http.Request) {}, 100, 5)
+	res := post(t, ts.URL+"/v1/chat/completions", "", `{"model":"eva-chat"}`, map[string]string{"X-Request-Id": "client-rid"})
+	if res.StatusCode != 401 || res.Header.Get("X-Request-Id") != "client-rid" {
+		t.Fatal(res.StatusCode, res.Header.Get("X-Request-Id"))
+	}
+	var body struct {
+		Error struct {
+			Code, RequestID string `json:"code"`
+		} `json:"error"`
+	}
+	// proper decode
+	var full struct {
+		Error struct {
+			Code      string `json:"code"`
+			RequestID string `json:"request_id"`
+		} `json:"error"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&full)
+	if full.Error.Code != "invalid_api_key" || full.Error.RequestID != "client-rid" {
+		t.Fatalf("%+v", full)
+	}
+	_ = body
+
+	res = post(t, ts.URL+"/v1/messages", "", `{"model":"eva-chat"}`, nil)
+	var anth struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+		RequestID string `json:"request_id"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&anth)
+	if res.StatusCode != 401 || anth.Type != "error" || anth.Error.Type != "invalid_api_key" || anth.RequestID == "" {
+		t.Fatalf("%d %+v", res.StatusCode, anth)
+	}
+}
+
+func TestGatewaySuccessRecordsUsage(t *testing.T) {
+	ts, sk, _ := boot(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Request-Id") != "rid-ok" {
+			t.Errorf("request id %s", r.Header.Get("X-Request-Id"))
+		}
+		if r.Header.Get("X-End-User-Id") != "" {
+			t.Errorf("end user leaked")
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}`))
+	}, 100, 5)
+	res := post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"model":"eva-chat","messages":[{"role":"user","content":"hi"}]}`, map[string]string{
+		"X-Request-Id":  "rid-ok",
+		"X-End-User-Id": "u1",
+		"X-Session-Id":  "s1",
+	})
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 200 || !strings.Contains(string(b), "hi") {
+		t.Fatalf("%d %s", res.StatusCode, b)
+	}
+	rec := sk.last()
+	if rec.Status != "success" || rec.RequestID != "rid-ok" || rec.SessionID != "s1" || rec.EndUserID == nil {
+		t.Fatalf("%+v", rec)
+	}
+	if rec.InputTokens == nil || *rec.InputTokens != 10 || rec.Cost == nil || *rec.Cost == 0 {
+		t.Fatalf("usage/cost %+v", rec)
+	}
+	// 10 * 2 + 4 * 8 = 52 per million
+	want := (10*2 + 4*8) / 1_000_000.0
+	if *rec.Cost != want {
+		t.Fatalf("cost %v want %v", *rec.Cost, want)
+	}
+}
+
+func TestModelProtocolMismatch(t *testing.T) {
+	ts, _, _ := boot(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("upstream should not be called")
+	}, 100, 5)
+	res := post(t, ts.URL+"/v1/messages", "sk-test", `{"model":"eva-chat","messages":[]}`, nil)
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 400 || !strings.Contains(string(b), "protocol_not_supported_for_model") || !strings.Contains(string(b), "chat") {
+		t.Fatalf("%d %s", res.StatusCode, b)
+	}
+}
+
+func TestRateLimitAndReleaseAfterUpstreamError(t *testing.T) {
+	var calls int
+	ts, _, lim := boot(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		http.Error(w, "bad", 500)
+	}, 1, 2)
+	res := post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"model":"eva-chat"}`, nil)
+	if res.StatusCode != 502 {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("status %d %s", res.StatusCode, b)
+	}
+	res = post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"model":"eva-chat"}`, nil)
+	if res.StatusCode != 429 {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("want 429 got %d %s", res.StatusCode, b)
+	}
+	n, err := lim.Conc(context.Background(), 1)
+	if err != nil || n != 0 {
+		t.Fatalf("concurrency leaked: %d %v", n, err)
+	}
+}
+
+func TestConcurrencyHoldAndRedisDown(t *testing.T) {
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	upstreamDone := make(chan struct{})
+	ts, _, lim := boot(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n"))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		close(entered)
+		<-r.Context().Done()
+		close(upstreamDone)
+	}, 100, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/v1/chat/completions", strings.NewReader(`{"model":"eva-chat","stream":true}`))
+		req.Header.Set("Authorization", "Bearer sk-test")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("not entered")
+	}
+	res := post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"model":"eva-chat"}`, nil)
+	if res.StatusCode != 429 {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("concurrency %d %s", res.StatusCode, b)
+	}
+	cancel()
+	select {
+	case <-upstreamDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream not canceled after client disconnect")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	var n int64
+	for time.Now().Before(deadline) {
+		ctx, ccancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		n, _ = lim.Conc(ctx, 1)
+		ccancel()
+		if n == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n != 0 {
+		t.Fatal("not released", n)
+	}
+	close(release)
+}
+
+func TestRedisDegrade(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	defer up.Close()
+	mem := seed(up.URL, 1, 1)
+	lim := ratelimit.New(rdb, "aigw:", time.Minute, time.Minute, time.Minute, nil)
+	br := breaker.New(rdb, "aigw:", 5, time.Minute, time.Hour, nil)
+	sk := &sink{}
+	gw := New(mem, lim, br, sk, pinger{}, nil, time.Hour, 0, 1<<20, false)
+	r := chi.NewRouter()
+	gw.Routes(r)
+	ts := httptest.NewServer(r)
+	defer ts.Close()
+	mr.Close()
+	res := post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"model":"eva-chat"}`, nil)
+	if res.StatusCode != 200 {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("degraded request failed: %d %s", res.StatusCode, b)
+	}
+}
+
+func TestCircuitOpen(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	var hits int
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		http.Error(w, "x", 500)
+	}))
+	defer up.Close()
+	mem := seed(up.URL, 100, 5)
+	lim := ratelimit.New(rdb, "aigw:", time.Minute, time.Minute, time.Minute, nil)
+	br := breaker.New(rdb, "aigw:", 1, time.Hour, time.Hour, nil)
+	gw := New(mem, lim, br, &sink{}, pinger{}, nil, time.Hour, 0, 1<<20, false)
+	rt := chi.NewRouter()
+	gw.Routes(rt)
+	ts := httptest.NewServer(rt)
+	defer ts.Close()
+	res := post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"model":"eva-chat"}`, nil)
+	if res.StatusCode != 502 {
+		t.Fatal(res.StatusCode)
+	}
+	res = post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"model":"eva-chat"}`, nil)
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 503 || !strings.Contains(string(b), "provider_circuit_open") {
+		t.Fatalf("%d %s hits %d", res.StatusCode, b, hits)
+	}
+	if hits != 1 {
+		t.Fatal(hits)
+	}
+}
+
+func TestHealthz(t *testing.T) {
+	mem := store.NewMem()
+	gw := New(mem, nil, nil, &sink{}, pinger{}, nil, time.Hour, 0, 1024, false)
+	r := chi.NewRouter()
+	gw.Routes(r)
+	ts := httptest.NewServer(r)
+	defer ts.Close()
+	res, err := http.Get(ts.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]string
+	_ = json.NewDecoder(res.Body).Decode(&body)
+	if res.StatusCode != 200 || body["status"] != "ok" {
+		t.Fatalf("%d %+v", res.StatusCode, body)
+	}
+	gw.redis = pinger{err: context.DeadlineExceeded}
+	res, _ = http.Get(ts.URL + "/healthz")
+	_ = json.NewDecoder(res.Body).Decode(&body)
+	if res.StatusCode != 200 || body["status"] != "degraded" || body["redis"] != "error" {
+		t.Fatalf("%d %+v", res.StatusCode, body)
+	}
+	mem.PingErr = context.DeadlineExceeded
+	res, _ = http.Get(ts.URL + "/healthz")
+	if res.StatusCode != 503 {
+		t.Fatal(res.StatusCode)
+	}
+}
+
+func boot(t *testing.T, h http.HandlerFunc, rpm, conc int) (*httptest.Server, *sink, *ratelimit.Limiter) {
+	t.Helper()
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	up := httptest.NewServer(h)
+	t.Cleanup(up.Close)
+	mem := seed(up.URL, rpm, conc)
+	lim := ratelimit.New(rdb, "aigw:", time.Minute, 2*time.Minute, time.Minute, nil)
+	br := breaker.New(rdb, "aigw:", 100, time.Minute, time.Hour, nil)
+	sk := &sink{}
+	gw := New(mem, lim, br, sk, pinger{}, nil, time.Hour, 0, 1<<20, false)
+	r := chi.NewRouter()
+	gw.Routes(r)
+	ts := httptest.NewServer(r)
+	t.Cleanup(ts.Close)
+	return ts, sk, lim
+}
+
+func seed(base string, rpm, conc int) *store.Mem {
+	mem := store.NewMem()
+	mem.PutApp(store.Application{
+		ID: 1, Name: "Eva", Status: "active", RPMLimit: rpm, TPMLimit: 100000, Concurrency: conc,
+	}, auth.HashKey("sk-test"))
+	mem.PutModel(store.ResolvedModel{
+		ID: 1, Alias: "eva-chat", Protocols: []string{"chat"},
+		Routes: []store.Route{{
+			ProviderID: 1, ProviderName: "mock", ProtocolFamily: "openai",
+			BaseURL: base, APIKey: "k", UpstreamModel: "gpt",
+			FirstByte: time.Second, Idle: time.Second, Total: 3 * time.Second,
+		}},
+	}, &store.Price{Input: 2, Output: 8})
+	return mem
+}
+
+func post(t *testing.T, url, key, body string, hdr map[string]string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}

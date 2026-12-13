@@ -1,0 +1,96 @@
+import React, { useEffect, useState } from "react";
+import { Alert, Button, Descriptions, Drawer, Select, Space, Table, Tag } from "antd";
+import { api } from "../api";
+import { money, ms, num, when } from "../format";
+
+export default function Records() {
+  const [apps, setApps] = useState([]);
+  const [filters, setFilters] = useState({ limit: 20, offset: 0 });
+  const [rows, setRows] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [err, setErr] = useState("");
+  const [detail, setDetail] = useState(null);
+
+  useEffect(() => {
+    api("/applications").then((d) => setApps(d.items || [])).catch(() => {});
+  }, []);
+
+  const load = (f = filters) => {
+    api("/usage-records", { query: f })
+      .then((d) => { setRows(d.items || []); setTotal(d.total || 0); })
+      .catch((e) => setErr(e.message));
+  };
+  useEffect(() => { load(filters); }, [filters.offset, filters.application_id, filters.protocol, filters.status, filters.model]);
+
+  const set = (patch) => setFilters((f) => ({ ...f, ...patch, offset: 0 }));
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <h1>调用记录</h1>
+          <p>只存元数据。Token 未知时显示为破折号，不会被记成 0。</p>
+        </div>
+      </div>
+      {err ? <Alert type="error" showIcon message={err} style={{ marginBottom: 12 }} /> : null}
+      <Space className="filters" wrap>
+        <Select allowClear placeholder="产品" style={{ width: 140 }} options={apps.map((a) => ({ value: a.id, label: a.name }))} onChange={(v) => set({ application_id: v })} />
+        <Select allowClear placeholder="协议" style={{ width: 140 }} options={["chat", "responses", "messages"].map((v) => ({ value: v, label: v }))} onChange={(v) => set({ protocol: v })} />
+        <Select allowClear placeholder="状态" style={{ width: 120 }} options={["success", "error"].map((v) => ({ value: v, label: v }))} onChange={(v) => set({ status: v })} />
+        <Select allowClear placeholder="模型" style={{ width: 160 }} options={["eva-chat", "eva-pro", "eva-legacy", "eva-failover", "mega-sonnet"].map((v) => ({ value: v, label: v }))} onChange={(v) => set({ model: v })} />
+        <Button type="primary" onClick={() => load({ ...filters, offset: 0 })}>筛选</Button>
+      </Space>
+      <Table
+        rowKey="id"
+        dataSource={rows}
+        pagination={{
+          current: Math.floor((filters.offset || 0) / 20) + 1,
+          pageSize: 20,
+          total,
+          onChange: (page) => setFilters((f) => ({ ...f, offset: (page - 1) * 20 })),
+        }}
+        columns={[
+          { title: "时间", dataIndex: "created_at", render: when, width: 170 },
+          { title: "产品", dataIndex: "application_name" },
+          { title: "用户", dataIndex: "external_user_id", render: (v) => v || "—" },
+          { title: "协议", dataIndex: "protocol" },
+          { title: "模型", dataIndex: "model_alias" },
+          { title: "状态", dataIndex: "status", render: (v) => <Tag color={v === "success" ? "green" : "red"}>{v}</Tag> },
+          { title: "Token", dataIndex: "total_tokens", render: num },
+          { title: "TTFT", dataIndex: "gateway_ttft_ms", render: ms },
+          { title: "费用", dataIndex: "cost", render: money },
+          { title: "", render: (_, row) => <a onClick={async () => setDetail(await api(`/usage-records/${row.id}`))}>详情</a> },
+        ]}
+      />
+      <Drawer title={detail?.request_id} width={560} open={!!detail} onClose={() => setDetail(null)}>
+        {detail ? (
+          <Descriptions column={1} size="small">
+            <Descriptions.Item label="协议">{detail.protocol}</Descriptions.Item>
+            <Descriptions.Item label="产品">{detail.application_name}</Descriptions.Item>
+            <Descriptions.Item label="用户">{detail.external_user_id || "—"}</Descriptions.Item>
+            <Descriptions.Item label="会话">{detail.session_id || "—"}</Descriptions.Item>
+            <Descriptions.Item label="模型">{detail.model_alias}</Descriptions.Item>
+            <Descriptions.Item label="供应商">{detail.provider || "—"}</Descriptions.Item>
+            <Descriptions.Item label="上游模型">{detail.upstream_model || "—"}</Descriptions.Item>
+            <Descriptions.Item label="上游请求 ID">{detail.upstream_request_id || "—"}</Descriptions.Item>
+            <Descriptions.Item label="流式">{detail.is_stream ? "是" : "否"}</Descriptions.Item>
+            <Descriptions.Item label="状态">{detail.status}</Descriptions.Item>
+            <Descriptions.Item label="HTTP">{detail.http_status ?? "—"}</Descriptions.Item>
+            <Descriptions.Item label="错误码">{detail.error_code || "—"}</Descriptions.Item>
+            <Descriptions.Item label="结束原因">{detail.finish_reason || "—"}</Descriptions.Item>
+            <Descriptions.Item label="客户端断开">{detail.client_disconnected ? "是" : "否"}</Descriptions.Item>
+            <Descriptions.Item label="重试">{detail.retry_count}</Descriptions.Item>
+            <Descriptions.Item label="输入 / 输出 / 合计">{num(detail.input_tokens)} / {num(detail.output_tokens)} / {num(detail.total_tokens)}</Descriptions.Item>
+            <Descriptions.Item label="网关 TTFT">{ms(detail.gateway_ttft_ms)}</Descriptions.Item>
+            <Descriptions.Item label="上游 TTFT">{ms(detail.upstream_ttft_ms)}</Descriptions.Item>
+            <Descriptions.Item label="内容首 token">{ms(detail.upstream_first_content_ms)}</Descriptions.Item>
+            <Descriptions.Item label="总耗时">{ms(detail.total_duration_ms)}</Descriptions.Item>
+            <Descriptions.Item label="包间隔 平均 / 最大">{ms(detail.chunk_gap_avg_ms)} / {ms(detail.chunk_gap_max_ms)}</Descriptions.Item>
+            <Descriptions.Item label="价格快照">{detail.input_price ?? "—"} / {detail.output_price ?? "—"}</Descriptions.Item>
+            <Descriptions.Item label="费用">{money(detail.cost)}</Descriptions.Item>
+          </Descriptions>
+        ) : null}
+      </Drawer>
+    </div>
+  );
+}

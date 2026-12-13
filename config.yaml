@@ -1,0 +1,52 @@
+# 本地演示配置。生产环境请用环境变量覆盖密钥、数据库和 Redis。
+server:
+  addr: ":8080"
+  shutdown_timeout: 30s
+  read_header_timeout: 10s
+  max_body_bytes: 8388608
+
+database:
+  dsn: "postgres://aigw:aigw@127.0.0.1:5432/aigw?sslmode=disable"
+
+redis:
+  addr: "127.0.0.1:6379"
+  password: ""
+  db: 0
+  prefix: "aigw:"
+  concurrency_ttl: 15m
+
+security:
+  # 主密钥与 cookie 密钥只从环境变量读取：AIGW_MASTER_KEY、AIGW_COOKIE_SECRET。
+
+proxy:
+  keepalive_interval: 15s
+  default_first_byte_timeout: 30s
+  default_idle_timeout: 60s
+  default_total_timeout: 5m
+  # 演示环境把 X-Mock-* 转发给上游，便于故障注入。生产环境请设为 false。
+  forward_mock_headers: true
+
+usage:
+  queue_size: 10000
+  batch_size: 100
+  flush_interval: 1s
+  # 预留开关。本轮不存储请求/响应正文。
+  store_content: false
+
+breaker:
+  failure_threshold: 5
+  cooldown: 30s
+  state_ttl: 1h
+
+ratelimit:
+  # 限流参数缓存。后台修改后最迟在该时间内生效。
+  config_cache_ttl: 5s
+  window: 60s
+  # TPM 预占 key 的存活时间，需要盖住窗口本身，方便请求跨窗口后结算。
+  tpm_ttl: 2m
+
+catalog_cache_ttl: 5s
+
+log:
+  level: info
+  format: text
