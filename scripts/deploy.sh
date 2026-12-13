@@ -199,21 +199,20 @@ redis_addr=${AIGW_REDIS_ADDR:-$(yaml_value redis addr)}
 redis_host=${redis_addr%%:*}
 redis_port=${redis_addr##*:}
 [ "$redis_host" != "$redis_port" ] || redis_port=6379
+echo "正在检查 Redis ${redis_host}:${redis_port}"
 if port_open "$redis_host" "$redis_port"; then
 	ok "Redis ${redis_host}:${redis_port}"
 else
 	ensure_flag=""
 	[ "$MODE" = "check" ] && ensure_flag=--check
 	ensure_out=$(mktemp)
-	ensure_err=$(mktemp)
-	if ! scripts/ensure-redis.sh $ensure_flag >"$ensure_out" 2>"$ensure_err"; then
-		cat "$ensure_err" >&2
-		rm -f "$ensure_out" "$ensure_err"
+	# 进度写到标准错误，拉镜像时终端能立刻看到。export 行仍走标准输出。
+	if ! scripts/ensure-redis.sh $ensure_flag >"$ensure_out"; then
+		rm -f "$ensure_out"
 		fail "Redis 不可用"
 	fi
-	cat "$ensure_err"
 	eval "$(cat "$ensure_out")"
-	rm -f "$ensure_out" "$ensure_err"
+	rm -f "$ensure_out"
 	if [ -n "${AIGW_REDIS_ADDR:-}" ]; then
 		redis_addr=$AIGW_REDIS_ADDR
 		redis_host=${redis_addr%%:*}

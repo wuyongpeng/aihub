@@ -50,6 +50,8 @@ cat > "$TMP/docker" <<'EOF'
 echo "docker $*" >> "$DOCKER_LOG"
 case "$1" in
   info) exit 0 ;;
+  image) exit 0 ;;
+  pull) exit 0 ;;
   inspect) exit 1 ;;
   run)
     port=""

@@ -44,9 +44,29 @@ PY
 	return 1
 }
 
+run_with_timeout() {
+	seconds=$1
+	shift
+	"$@" &
+	pid=$!
+	elapsed=0
+	while kill -0 "$pid" 2>/dev/null; do
+		if [ "$elapsed" -ge "$seconds" ]; then
+			kill "$pid" 2>/dev/null || true
+			wait "$pid" 2>/dev/null || true
+			return 124
+		fi
+		elapsed=$((elapsed + 1))
+		sleep 1
+	done
+	status=0
+	wait "$pid" || status=$?
+	return "$status"
+}
+
 docker_ready() {
 	command -v docker >/dev/null 2>&1 || return 1
-	docker info >/dev/null 2>&1
+	run_with_timeout 20 docker info >/dev/null 2>&1
 }
 
 split_addr() {
@@ -72,8 +92,9 @@ if [ -n "${AIGW_REDIS_ADDR:-}" ]; then
 	exit 1
 fi
 
+note "Redis ${redis_host}:${redis_port} 现在连不上，准备用 Docker 启动"
 if ! docker_ready; then
-	note "没有可用的 Redis，而且 Docker 不可用，无法自动启动"
+	note "没有可用的 Redis，而且 Docker 在 20 秒内没有响应"
 	exit 1
 fi
 
@@ -106,8 +127,15 @@ else
 		fi
 	done
 	note "没有发现 Redis，启动容器 ${name}，镜像 ${image}，端口 127.0.0.1:${host_port}"
-	if ! docker run -d --name "$name" --restart unless-stopped -p "127.0.0.1:${host_port}:6379" "$image" >/dev/null; then
-		note "启动 Redis 容器失败。请确认 Docker 能拉取 ${image}"
+	if ! docker image inspect "$image" >/dev/null 2>&1; then
+		note "本地没有镜像 ${image}，开始拉取。网络慢时可能要几分钟"
+		if ! run_with_timeout 180 docker pull "$image"; then
+			note "拉取 ${image} 失败或超过 180 秒。可先手动执行：docker pull ${image}"
+			exit 1
+		fi
+	fi
+	if ! run_with_timeout 60 docker run -d --name "$name" --restart unless-stopped -p "127.0.0.1:${host_port}:6379" "$image" >/dev/null; then
+		note "启动 Redis 容器失败。请确认 Docker 能使用镜像 ${image}"
 		exit 1
 	fi
 fi
