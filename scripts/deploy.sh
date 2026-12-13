@@ -8,6 +8,12 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
+mkdir -p dev
+if [ ! -f dev/deploy.env ] && [ -f deploy.env.example ]; then
+	cp deploy.env.example dev/deploy.env
+	echo "已生成 dev/deploy.env。请填写 AIGW_MASTER_KEY、AIGW_COOKIE_SECRET 和 ADMIN_PASSWORD 后再执行。" >&2
+	exit 1
+fi
 
 MODE=deploy
 case "${1:-}" in

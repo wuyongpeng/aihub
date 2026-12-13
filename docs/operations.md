@@ -18,7 +18,7 @@
 
 ## 一键部署
 
-新环境执行 `scripts/deploy.sh`。`--check` 只校验。脚本会构建管理后台和网关，自动使用已有的 PostgreSQL、Redis 容器，并在缺少管理员时用 `ADMIN_PASSWORD` 创建。密钥从环境变量或 `dev/deploy.env` 读取。仓库里的演示密钥会被拒绝。
+新环境执行 `scripts/deploy.sh`。`--check` 只校验。脚本会构建管理后台和网关，自动使用已有的 PostgreSQL、Redis 容器，并在缺少管理员时用 `ADMIN_PASSWORD` 创建。密钥从环境变量或 `dev/deploy.env` 读取。`dev/` 不在仓库里，脚本会自动创建目录；缺少配置文件时会从 `deploy.env.example` 生成，并要求先填写再继续。仓库里的演示密钥会被拒绝。
 
 ## 依赖发现
 

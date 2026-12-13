@@ -126,8 +126,8 @@ TPM 在请求前按正文长度估算预占（rune 数 / 4，至少 1）。请�
 新环境用脚本部署。它不依赖 `make`，启动前会检查 Go、Node、密钥、PostgreSQL、Redis 和端口。
 
 ```bash
-cp deploy.env.example dev/deploy.env
-# 编辑 dev/deploy.env，填入主密钥、登录密钥和管理员密码
+scripts/deploy.sh --check
+# 第一次会生成 dev/deploy.env。填入主密钥、登录密钥和管理员密码后再执行
 scripts/deploy.sh --check
 scripts/deploy.sh
 ```
