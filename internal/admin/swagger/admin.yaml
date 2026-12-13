@@ -221,10 +221,9 @@ paths:
       responses:
         "200": {description: 密钥留空则保持原值}
     delete:
-      summary: 删除供应商
+      summary: 归档供应商
       responses:
-        "200": {description: 已删除}
-        "409": {description: 仍被路由引用, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "200": {description: 已归档，记录保留，不再参与调用}
   /providers/{id}/test:
     parameters:
       - $ref: "#/components/parameters/ID"
@@ -281,9 +280,9 @@ paths:
       responses:
         "200": {description: 已更新}
     delete:
-      summary: 删除模型
+      summary: 归档模型
       responses:
-        "200": {description: 已删除}
+        "200": {description: 已归档，记录保留，不再参与调用}
   /models/{id}/prices:
     parameters:
       - $ref: "#/components/parameters/ID"

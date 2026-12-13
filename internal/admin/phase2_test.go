@@ -146,6 +146,23 @@ func TestAdminPhase2Database(t *testing.T) {
 	if !found {
 		t.Fatal("missing failed price audit")
 	}
+
+	archivedModel := call(t, ts, cookie, http.MethodDelete, "/models/"+strconv.FormatInt(mid, 10), nil)
+	if archivedModel["status"] != "archived" {
+		t.Fatalf("model archive %#v", archivedModel)
+	}
+	var modelStatus string
+	if err := pg.Pool().QueryRow(ctx, `SELECT status FROM models WHERE id=$1`, mid).Scan(&modelStatus); err != nil || modelStatus != "archived" {
+		t.Fatalf("model row %s %v", modelStatus, err)
+	}
+	archivedProvider := call(t, ts, cookie, http.MethodDelete, "/providers/"+strconv.FormatInt(provid, 10), nil)
+	if archivedProvider["status"] != "archived" {
+		t.Fatalf("provider archive %#v", archivedProvider)
+	}
+	var providerStatus string
+	if err := pg.Pool().QueryRow(ctx, `SELECT status FROM providers WHERE id=$1`, provid).Scan(&providerStatus); err != nil || providerStatus != "archived" {
+		t.Fatalf("provider row %s %v", providerStatus, err)
+	}
 }
 
 func call(t *testing.T, ts *httptest.Server, cookie, method, path string, body any) map[string]any {

@@ -5,6 +5,7 @@ export const drawerWidth = 720;
 const statusText = {
   active: "启用",
   disabled: "停用",
+  archived: "已归档",
   revoked: "已吊销",
   success: "成功",
   error: "失败",

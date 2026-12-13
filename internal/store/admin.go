@@ -478,15 +478,8 @@ func (s *PG) SetProviderProtocol(ctx context.Context, id int64, family string, e
 	return nil
 }
 
-func (s *PG) DeleteProvider(ctx context.Context, id int64) error {
-	var n int
-	if err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM model_routes WHERE provider_id=$1`, id).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		return ErrConflict
-	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM providers WHERE id=$1`, id)
+func (s *PG) ArchiveProvider(ctx context.Context, id int64) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE providers SET status='archived', updated_at=now() WHERE id=$1`, id)
 	if err != nil {
 		return err
 	}
@@ -664,8 +657,8 @@ func insertRoutes(ctx context.Context, tx pgx.Tx, modelID int64, routes []ModelR
 	return nil
 }
 
-func (s *PG) DeleteModel(ctx context.Context, id int64) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM models WHERE id=$1`, id)
+func (s *PG) ArchiveModel(ctx context.Context, id int64) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE models SET status='archived', updated_at=now() WHERE id=$1`, id)
 	if err != nil {
 		return err
 	}

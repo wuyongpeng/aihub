@@ -25,6 +25,7 @@ export default function Models() {
   const [mform] = Form.useForm();
   const [priceForm] = Form.useForm();
   const [creating, setCreating] = useState(false);
+  const [view, setView] = useState("current");
 
   const load = async () => {
     try {
@@ -63,6 +64,22 @@ export default function Models() {
     });
   };
 
+  const saveStatus = async (row, status) => {
+    try {
+      await api(`/models/${row.id}`, {
+        method: "PUT",
+        body: {
+          alias: row.alias,
+          display_name: row.display_name,
+          client_protocols: row.client_protocols,
+          status,
+          routes: row.routes,
+        },
+      });
+      load();
+    } catch (e) { message.error(e.message); }
+  };
+
   const showPrices = async (row) => {
     setPriceFor(row);
     const d = await api(`/models/${row.id}/prices`);
@@ -95,12 +112,21 @@ export default function Models() {
           description={diffs.map((d) => `${d.alias}：${(d.routes || []).map((r) => `${r.slug || r.provider}/${r.upstream_model}`).join("，")}`).join("；")}
         />
       ) : null}
+      <p className="hint">输入价和输出价是管理员保存的对外售价。显示 — 表示还没有生效中的售价。上游有没有返回报价，要看“模型列表”里的上游成本。</p>
+      <div className="toolbar">
+        <Select
+          value={view}
+          style={{ width: 140 }}
+          onChange={setView}
+          options={[{ value: "current", label: "使用中" }, { value: "archived", label: "已归档" }]}
+        />
+      </div>
       <Table
         className="compact-table"
         rowKey="id"
         size="small"
         pagination={false}
-        dataSource={models}
+        dataSource={models.filter((row) => (view === "archived" ? row.status === "archived" : row.status !== "archived"))}
         tableLayout="fixed"
         columns={[
           { title: "对外 ID", dataIndex: "public_id", width: 220, ellipsis: true },
@@ -109,28 +135,38 @@ export default function Models() {
           { title: "上游模型", dataIndex: "upstream_model", ellipsis: true, render: (v, row) => v || (row.routes || []).map((r) => r.upstream_model).join("，") },
           { title: "作者", dataIndex: "vendor", width: 100, render: (v) => v || "—" },
           { title: "模型名", dataIndex: "model_name", width: 140, ellipsis: true },
-          { title: "输入价", dataIndex: "input_price", width: 80, render: (v) => v ?? "—" },
-          { title: "输出价", dataIndex: "output_price", width: 80, render: (v) => v ?? "—" },
+          { title: "输入售价", dataIndex: "input_price", width: 90, render: (v) => v ?? "—" },
+          { title: "输出售价", dataIndex: "output_price", width: 90, render: (v) => v ?? "—" },
           { title: "状态", dataIndex: "status", width: 80, render: (v) => <StatusTag value={v} /> },
           {
             title: "操作",
-            width: 250,
+            width: 340,
             render: (_, row) => (
-              <Space size={4}>
+              <Space size={4} wrap>
                 <Button size="small" onClick={() => showDetail(row)}>详情</Button>
+                {row.status === "archived" ? (
+                  <Button size="small" onClick={() => saveStatus(row, "disabled")}>恢复</Button>
+                ) : (
+                  <Button size="small" onClick={() => saveStatus(row, row.status === "active" ? "disabled" : "active")}>
+                    {row.status === "active" ? "禁用" : "启用"}
+                  </Button>
+                )}
                 <Button size="small" onClick={() => open(row)}>编辑</Button>
                 <Button size="small" onClick={() => showPrices(row)}>价格</Button>
-                <Popconfirm
-                  title="删除这个模型？"
-                  okText="删除"
-                  cancelText="取消"
-                  onConfirm={async () => {
-                    try { await api(`/models/${row.id}`, { method: "DELETE" }); load(); }
-                    catch (e) { message.error(e.message); }
-                  }}
-                >
-                  <Button size="small" danger>删除</Button>
-                </Popconfirm>
+                {row.status !== "archived" ? (
+                  <Popconfirm
+                    title="归档这个模型？"
+                    description="归档后不再参与调用，售价和路由都会保留。"
+                    okText="归档"
+                    cancelText="取消"
+                    onConfirm={async () => {
+                      try { await api(`/models/${row.id}`, { method: "DELETE" }); load(); }
+                      catch (e) { message.error(e.message); }
+                    }}
+                  >
+                    <Button size="small">归档</Button>
+                  </Popconfirm>
+                ) : null}
               </Space>
             ),
           },
@@ -179,18 +215,34 @@ export default function Models() {
             <Select mode="multiple" options={["chat", "responses", "messages"].map((v) => ({ value: v, label: v }))} />
           </Form.Item>
           <Form.Item name="status" label="状态">
-            <Select options={[{ value: "active", label: "启用" }, { value: "disabled", label: "停用" }]} />
+            <Select options={[{ value: "active", label: "启用" }, { value: "disabled", label: "停用" }, { value: "archived", label: "已归档" }]} />
           </Form.Item>
         </Form>
       </Drawer>
 
       <Drawer
-        title={detail ? `${detail.public_id || detail.alias} 的模型端点` : "模型端点"}
+        title={detail ? detail.public_id || detail.alias : "模型详情"}
         width={drawerWidth}
         open={!!detail}
         onClose={() => setDetail(null)}
         extra={detail ? <Button type="primary" onClick={() => { const row = detail; setDetail(null); open(row); }}>编辑</Button> : null}
       >
+        {detail ? (
+          <dl className="detail-list">
+            <dt>对外 ID</dt><dd>{detail.public_id || detail.alias}</dd>
+            <dt>显示名</dt><dd>{detail.display_name || "—"}</dd>
+            <dt>供应商</dt><dd>{detail.provider_slug || "—"}</dd>
+            <dt>上游模型</dt><dd>{detail.upstream_model || "—"}</dd>
+            <dt>作者</dt><dd>{detail.vendor || "—"}</dd>
+            <dt>客户端协议</dt><dd>{(detail.client_protocols || []).join("，") || "—"}</dd>
+            <dt>状态</dt><dd><StatusTag value={detail.status} /></dd>
+            <dt>当前输入售价</dt><dd>{detail.input_price ?? "未填写"}</dd>
+            <dt>当前输出售价</dt><dd>{detail.output_price ?? "未填写"}</dd>
+            <dt>上游输入成本</dt><dd>{detail.input_cost ?? "上游未提供"}</dd>
+            <dt>上游输出成本</dt><dd>{detail.output_cost ?? "上游未提供"}</dd>
+          </dl>
+        ) : null}
+        <p className="hint">下面是这个模型挂上的上游路由。</p>
         <Table
           size="small"
           rowKey={(row) => `${row.model_id}-${row.priority}-${row.upstream_model}-${row.provider_name}`}

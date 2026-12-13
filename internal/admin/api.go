@@ -510,6 +510,10 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request) {
 	if in.Status == "" {
 		in.Status = current.Status
 	}
+	if in.Status != "active" && in.Status != "disabled" && in.Status != "archived" {
+		writeErr(w, 400, "status must be active, disabled, or archived")
+		return
+	}
 	got, err := a.store.UpdateProvider(r.Context(), id, in)
 	if err != nil {
 		a.audit(r, "provider.update", "provider", strconv.FormatInt(id, 10), "error", nil, nil, err)
@@ -525,13 +529,13 @@ func (a *API) deleteProvider(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := a.store.DeleteProvider(r.Context(), id); err != nil {
-		a.audit(r, "provider.delete", "provider", strconv.FormatInt(id, 10), "error", nil, nil, err)
+	if err := a.store.ArchiveProvider(r.Context(), id); err != nil {
+		a.audit(r, "provider.archive", "provider", strconv.FormatInt(id, 10), "error", nil, nil, err)
 		writeStoreErr(w, err)
 		return
 	}
-	a.audit(r, "provider.delete", "provider", strconv.FormatInt(id, 10), "ok", nil, map[string]string{"status": "deleted"}, nil)
-	writeData(w, 200, map[string]string{"status": "deleted"})
+	a.audit(r, "provider.archive", "provider", strconv.FormatInt(id, 10), "ok", nil, map[string]string{"status": "archived"}, nil)
+	writeData(w, 200, map[string]string{"status": "archived"})
 }
 
 func (a *API) listModels(w http.ResponseWriter, r *http.Request) {
@@ -570,6 +574,10 @@ func (a *API) updateModel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if in.Status != "" && in.Status != "active" && in.Status != "enabled" && in.Status != "disabled" && in.Status != "archived" {
+		writeErr(w, 400, "status must be active, disabled, or archived")
+		return
+	}
 	if in.Status == "active" || in.Status == "enabled" {
 		okPrice, err := a.store.HasSellingPrice(r.Context(), id)
 		if err != nil {
@@ -596,13 +604,13 @@ func (a *API) deleteModel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := a.store.DeleteModel(r.Context(), id); err != nil {
-		a.audit(r, "model.delete", "model", strconv.FormatInt(id, 10), "error", nil, nil, err)
+	if err := a.store.ArchiveModel(r.Context(), id); err != nil {
+		a.audit(r, "model.archive", "model", strconv.FormatInt(id, 10), "error", nil, nil, err)
 		writeStoreErr(w, err)
 		return
 	}
-	a.audit(r, "model.delete", "model", strconv.FormatInt(id, 10), "ok", nil, map[string]string{"status": "deleted"}, nil)
-	writeData(w, 200, map[string]string{"status": "deleted"})
+	a.audit(r, "model.archive", "model", strconv.FormatInt(id, 10), "ok", nil, map[string]string{"status": "archived"}, nil)
+	writeData(w, 200, map[string]string{"status": "archived"})
 }
 
 func (a *API) listPrices(w http.ResponseWriter, r *http.Request) {
