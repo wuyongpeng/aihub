@@ -20,6 +20,10 @@ type Mem struct {
 	users    map[string]int64
 	nextU    int64
 	usage    []usage.Record
+	expires  *time.Time
+	scope    string
+	allowed  []string
+	routing  map[int64]RoutingDecision
 }
 
 func NewMem() *Mem {
@@ -30,6 +34,37 @@ func NewMem() *Mem {
 		prices:   map[int64]Price{},
 		users:    map[string]int64{},
 	}
+}
+
+func (m *Mem) SetRouting(projectID int64, d RoutingDecision) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.routing == nil {
+		m.routing = map[int64]RoutingDecision{}
+	}
+	if d.SortStrategy == "" {
+		d.SortStrategy = "price"
+	}
+	d.AppliedSort = "price"
+	m.routing[projectID] = d
+}
+
+func (m *Mem) EffectiveRouting(ctx context.Context, projectID int64) (RoutingDecision, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if d, ok := m.routing[projectID]; ok {
+		d.AppliedSort = "price"
+		return d, nil
+	}
+	return RoutingDecision{SortStrategy: "price", AppliedSort: "price"}, nil
+}
+
+func (m *Mem) SetTokenPolicy(expires *time.Time, mode string, allowed []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.expires = expires
+	m.scope = mode
+	m.allowed = append([]string(nil), allowed...)
 }
 
 func (m *Mem) PutProject(project Project, keyHash string) {
@@ -74,7 +109,10 @@ func (m *Mem) Authenticate(ctx context.Context, keyHash string) (*Principal, err
 	if project == nil || project.Status != "active" {
 		return nil, ErrNotFound
 	}
-	p := &Principal{ProjectID: project.ID, Name: project.Name, TokenID: 1}
+	p := &Principal{
+		ProjectID: project.ID, Name: project.Name, TokenID: 1,
+		ExpiresAt: m.expires, ModelScopeMode: m.scope, AllowedModels: append([]string(nil), m.allowed...),
+	}
 	if project.TenantID != nil {
 		p.TenantID = *project.TenantID
 	}

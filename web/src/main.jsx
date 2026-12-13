@@ -11,9 +11,14 @@ createRoot(document.getElementById("root")).render(
     theme={{
       token: {
         colorPrimary: "#1f6f64",
-        colorBgLayout: "#f4f1ea",
+        colorBgLayout: "#ffffff",
         borderRadius: 8,
+        fontSize: 13,
         fontFamily: '"PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif',
+      },
+      components: {
+        Layout: { siderBg: "#ffffff", bodyBg: "#ffffff" },
+        Table: { cellPaddingBlockSM: 6, cellPaddingInlineSM: 10, headerBg: "#f7f4ee" },
       },
     }}
   >

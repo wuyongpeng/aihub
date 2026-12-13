@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 
 	"aihub/internal/sse"
+	"aihub/internal/usage"
 )
 
 type Request struct {
@@ -40,11 +41,13 @@ type Observer struct {
 	in     *int64
 	out    *int64
 	total  *int64
+	raw    []byte
 }
 
-func (o *Observer) SawContent() bool { return o.saw }
-func (o *Observer) FinishReason() string { return o.finish }
+func (o *Observer) SawContent() bool               { return o.saw }
+func (o *Observer) FinishReason() string           { return o.finish }
 func (o *Observer) Usage() (in, out, total *int64) { return o.in, o.out, o.total }
+func (o *Observer) UsageRaw() []byte               { return o.raw }
 
 type payload struct {
 	Type     string `json:"type"`
@@ -78,6 +81,14 @@ func (o *Observer) Observe(ev sse.Event) {
 			o.in = p.Response.Usage.InputTokens
 			o.out = p.Response.Usage.OutputTokens
 			o.total = p.Response.Usage.TotalTokens
+		}
+		var envelope struct {
+			Response struct {
+				Usage json.RawMessage `json:"usage"`
+			} `json:"response"`
+		}
+		if json.Unmarshal([]byte(ev.Data), &envelope) == nil {
+			o.raw = usage.MergeRaw(o.raw, envelope.Response.Usage)
 		}
 		switch p.Response.Status {
 		case "completed":

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { Alert, Button, Descriptions, Drawer, Form, Input, InputNumber, Modal, Space, Table, Tag, message } from "antd";
+import { Link } from "react-router-dom";
+import { Alert, Button, Descriptions, Drawer, Form, Input, InputNumber, Popconfirm, Select, Space, Table, message } from "antd";
 import { api } from "../api";
 import { money, num, pct, when } from "../format";
+import { DrawerFooter, StatusTag, drawerWidth } from "../ui";
 
 const empty = { name: "", description: "", status: "active", rpm_limit: 60, tpm_limit: 100000, concurrency_limit: 10 };
 
@@ -34,32 +36,38 @@ export default function Projects() {
       <div className="page-head">
         <div>
           <h1>项目</h1>
-          <p>每个项目有自己的令牌、RPM、TPM 和并发上限。0 表示不限制。</p>
+          <p>每个项目有自己的令牌、RPM、TPM 和并发上限。停用后新请求会被拒绝，已有令牌仍然保留。0 表示不限制。</p>
         </div>
-        <Button type="primary" onClick={() => { setEditing({ ...empty }); form.setFieldsValue(empty); }}>新建项目</Button>
+        <Button type="primary" onClick={() => { setEditing({ ...empty }); form.setFieldsValue(empty); }}>新建</Button>
       </div>
       {err ? <Alert type="error" showIcon message={err} /> : null}
       <Table
+        className="compact-table"
         rowKey="id"
+        size="small"
         dataSource={items}
         pagination={false}
+        tableLayout="fixed"
         columns={[
-          { title: "名称", dataIndex: "name", render: (v, row) => <a onClick={() => openApp(row)}>{v}</a> },
-          { title: "状态", dataIndex: "status", render: (v) => <Tag color={v === "active" ? "green" : "default"}>{v}</Tag> },
-          { title: "RPM", dataIndex: "rpm_limit" },
-          { title: "TPM", dataIndex: "tpm_limit", render: num },
-          { title: "并发", dataIndex: "concurrency_limit" },
-          { title: "说明", dataIndex: "description" },
-          { title: "", render: (_, row) => <Button size="small" onClick={() => { setEditing(row); form.setFieldsValue(row); }}>编辑</Button> },
+          { title: "名称", dataIndex: "name", width: 140, render: (v, row) => <a onClick={() => openApp(row)}>{v}</a> },
+          { title: "状态", dataIndex: "status", width: 80, render: (v) => <StatusTag value={v} /> },
+          { title: "令牌", dataIndex: "token_count", width: 70, render: (v, row) => <Link to={`/tokens?project_id=${row.id}`}>{num(v)}</Link> },
+          { title: "用户", dataIndex: "end_user_count", width: 70, render: (v, row) => <Link to={`/users?project_id=${row.id}`}>{num(v)}</Link> },
+          { title: "调用", dataIndex: "requests", width: 90, render: num },
+          { title: "Token", dataIndex: "total_tokens", width: 110, render: num },
+          { title: "费用", dataIndex: "cost", width: 100, render: money },
+          { title: "RPM", dataIndex: "rpm_limit", width: 70 },
+          { title: "操作", width: 90, render: (_, row) => <Button size="small" onClick={() => { setEditing(row); form.setFieldsValue(row); }}>编辑</Button> },
         ]}
       />
 
-      <Modal
+      <Drawer
         title={editing?.id ? "编辑项目" : "新建项目"}
+        width={drawerWidth}
         open={!!editing}
-        onCancel={() => setEditing(null)}
-        onOk={() => form.submit()}
+        onClose={() => setEditing(null)}
         destroyOnClose
+        footer={<DrawerFooter onCancel={() => setEditing(null)} onOk={() => form.submit()} />}
       >
         <Form
           form={form}
@@ -77,16 +85,18 @@ export default function Projects() {
         >
           <Form.Item name="name" label="名称" rules={[{ required: true }]}><Input /></Form.Item>
           <Form.Item name="description" label="说明"><Input /></Form.Item>
-          <Form.Item name="status" label="状态"><Input placeholder="active" /></Form.Item>
+          <Form.Item name="status" label="状态">
+            <Select options={[{ value: "active", label: "启用" }, { value: "disabled", label: "停用" }]} />
+          </Form.Item>
           <Space>
             <Form.Item name="rpm_limit" label="RPM"><InputNumber min={0} /></Form.Item>
             <Form.Item name="tpm_limit" label="TPM"><InputNumber min={0} /></Form.Item>
             <Form.Item name="concurrency_limit" label="并发"><InputNumber min={0} /></Form.Item>
           </Space>
         </Form>
-      </Modal>
+      </Drawer>
 
-      <Drawer title={open?.name} width={640} open={!!open} onClose={() => setOpen(null)}>
+      <Drawer title={open?.name} width={drawerWidth} open={!!open} onClose={() => setOpen(null)}>
         {stats ? (
           <Descriptions size="small" column={2} style={{ marginBottom: 16 }}>
             <Descriptions.Item label="今日调用">{num(stats.requests)}</Descriptions.Item>
@@ -116,16 +126,24 @@ export default function Projects() {
           columns={[
             { title: "名称", dataIndex: "name" },
             { title: "前缀", dataIndex: "prefix" },
-            { title: "状态", dataIndex: "status", render: (v) => <Tag>{v}</Tag> },
+            { title: "状态", dataIndex: "status", render: (v) => <StatusTag value={v} /> },
             { title: "创建", dataIndex: "created_at", render: when },
             {
-              title: "",
+              title: "操作",
+              width: 90,
               render: (_, row) => row.status === "active" ? (
-                <Button size="small" danger onClick={async () => {
-                  await api(`/tokens/${row.id}/revoke`, { method: "POST" });
-                  const ks = await api(`/projects/${open.id}/tokens`);
-                  setKeys(ks.items || []);
-                }}>吊销</Button>
+                <Popconfirm
+                  title="吊销这个令牌？"
+                  okText="吊销"
+                  cancelText="取消"
+                  onConfirm={async () => {
+                    await api(`/tokens/${row.id}/revoke`, { method: "POST" });
+                    const ks = await api(`/projects/${open.id}/tokens`);
+                    setKeys(ks.items || []);
+                  }}
+                >
+                  <Button size="small" danger>吊销</Button>
+                </Popconfirm>
               ) : null,
             },
           ]}

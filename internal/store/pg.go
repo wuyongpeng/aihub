@@ -85,11 +85,11 @@ func (s *PG) Authenticate(ctx context.Context, keyHash string) (*Principal, erro
 	var p Principal
 	var tenant *string
 	err := s.pool.QueryRow(ctx, `
-		SELECT a.id, a.name, a.tenant_id, k.id
+		SELECT a.id, a.name, a.tenant_id, k.id, k.expires_at, k.model_scope_mode, k.allowed_models
 		FROM tokens k
 		JOIN projects a ON a.id = k.project_id
 		WHERE k.key_hash = $1 AND k.status = 'active' AND a.status = 'active'
-	`, keyHash).Scan(&p.ProjectID, &p.Name, &tenant, &p.TokenID)
+	`, keyHash).Scan(&p.ProjectID, &p.Name, &tenant, &p.TokenID, &p.ExpiresAt, &p.ModelScopeMode, &p.AllowedModels)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return nil, ErrNotFound
@@ -126,14 +126,19 @@ func (s *PG) UpsertSession(ctx context.Context, projectID int64, endUserID *int6
 }
 
 func (s *PG) ResolveModel(ctx context.Context, alias string) (*ResolvedModel, error) {
+	return s.resolveModel(ctx, alias)
+}
+
+func (s *PG) resolveModelLegacy(ctx context.Context, alias string) (*ResolvedModel, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT m.id, m.alias, m.client_protocols,
-		       r.provider_id, p.name, p.protocol_family, p.supports_responses, p.base_url, p.upstream_key_enc,
-		       r.upstream_model, r.priority,
+		       r.id, r.provider_id, p.name, p.protocol_family, p.supports_responses, p.supported_endpoints, p.base_url, p.upstream_key_enc,
+		       r.upstream_model, r.priority, c.input_cost,
 		       p.timeout_first_byte_ms, p.timeout_idle_ms, p.timeout_total_ms
 		FROM models m
 		JOIN model_routes r ON r.model_id = m.id AND r.status = 'active'
 		JOIN providers p ON p.id = r.provider_id AND p.status = 'active'
+		LEFT JOIN route_upstream_costs c ON c.model_route_id = r.id
 		WHERE m.alias = $1 AND m.status = 'active'
 		ORDER BY r.priority ASC, r.id ASC
 	`, alias)
@@ -144,16 +149,18 @@ func (s *PG) ResolveModel(ctx context.Context, alias string) (*ResolvedModel, er
 	var out *ResolvedModel
 	for rows.Next() {
 		var (
-			id, providerID          int64
+			id, routeID, providerID int64
 			al, pname, family, base string
 			upstream                string
 			protocols               []string
 			supports                bool
+			endpoints               []string
 			enc                     []byte
 			priority                int
+			cost                    *float64
 			fb, idle, total         int
 		)
-		if err := rows.Scan(&id, &al, &protocols, &providerID, &pname, &family, &supports, &base, &enc, &upstream, &priority, &fb, &idle, &total); err != nil {
+		if err := rows.Scan(&id, &al, &protocols, &routeID, &providerID, &pname, &family, &supports, &endpoints, &base, &enc, &upstream, &priority, &cost, &fb, &idle, &total); err != nil {
 			return nil, err
 		}
 		if out == nil {
@@ -167,18 +174,29 @@ func (s *PG) ResolveModel(ctx context.Context, alias string) (*ResolvedModel, er
 			}
 			key = plain
 		}
+		if len(endpoints) > 0 {
+			supports = false
+			for _, ep := range endpoints {
+				if ep == "responses" {
+					supports = true
+				}
+			}
+		}
 		out.Routes = append(out.Routes, Route{
-			ProviderID:        providerID,
-			ProviderName:      pname,
-			ProtocolFamily:    family,
-			SupportsResponses: supports,
-			BaseURL:           base,
-			UpstreamKey:       key,
-			UpstreamModel:     upstream,
-			Priority:          priority,
-			FirstByte:         time.Duration(fb) * time.Millisecond,
-			Idle:              time.Duration(idle) * time.Millisecond,
-			Total:             time.Duration(total) * time.Millisecond,
+			ProviderID:         providerID,
+			ProviderName:       pname,
+			ProtocolFamily:     family,
+			SupportsResponses:  supports,
+			SupportedEndpoints: endpoints,
+			BaseURL:            base,
+			UpstreamKey:        key,
+			UpstreamModel:      upstream,
+			Priority:           priority,
+			ID:                 routeID,
+			UpstreamCost:       cost,
+			FirstByte:          time.Duration(fb) * time.Millisecond,
+			Idle:               time.Duration(idle) * time.Millisecond,
+			Total:              time.Duration(total) * time.Millisecond,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -199,18 +217,29 @@ func (s *PG) ResolveModel(ctx context.Context, alias string) (*ResolvedModel, er
 }
 
 func (s *PG) ListModels(ctx context.Context) ([]PublicModel, error) {
-	rows, err := s.pool.Query(ctx, `SELECT alias FROM models WHERE status='active' ORDER BY alias`)
+	rows, err := s.pool.Query(ctx, `
+		SELECT public_id, alias FROM models WHERE status='active' ORDER BY public_id, alias
+	`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	seen := map[string]bool{}
 	var out []PublicModel
+	add := func(id string) {
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		out = append(out, PublicModel{ID: id, OwnedBy: "aihub"})
+	}
 	for rows.Next() {
-		var alias string
-		if err := rows.Scan(&alias); err != nil {
+		var publicID, alias string
+		if err := rows.Scan(&publicID, &alias); err != nil {
 			return nil, err
 		}
-		out = append(out, PublicModel{ID: alias, OwnedBy: "aihub"})
+		add(publicID)
+		add(alias)
 	}
 	return out, rows.Err()
 }
@@ -218,12 +247,13 @@ func (s *PG) ListModels(ctx context.Context) ([]PublicModel, error) {
 func (s *PG) CurrentPrice(ctx context.Context, modelID int64, at time.Time) (Price, bool, error) {
 	var p Price
 	err := s.pool.QueryRow(ctx, `
-		SELECT input_price, output_price
+		SELECT id, input_price, output_price, cached_input_price, cache_write_price, reasoning_price
 		FROM model_prices
 		WHERE model_id=$1 AND effective_at <= $2
+		  AND (effective_until IS NULL OR effective_until > $2)
 		ORDER BY effective_at DESC
 		LIMIT 1
-	`, modelID, at).Scan(&p.Input, &p.Output)
+	`, modelID, at).Scan(&p.ID, &p.Input, &p.Output, &p.CachedInput, &p.CacheWrite, &p.Reasoning)
 	if err == pgx.ErrNoRows {
 		return Price{}, false, nil
 	}
@@ -259,6 +289,10 @@ func (s *PG) InsertUsage(ctx context.Context, rows []usage.Record) error {
 			"gateway_ttft_ms", "upstream_ttft_ms", "upstream_first_content_ms",
 			"total_duration_ms", "chunk_gap_avg_ms", "chunk_gap_max_ms",
 			"input_price", "output_price", "cost", "tenant_id", "created_at",
+			"token_id", "model_id", "provider_id", "price_version_id",
+			"cached_input_tokens", "cache_write_tokens", "reasoning_tokens",
+			"cached_input_cost", "cache_write_cost", "reasoning_cost", "usage_raw",
+			"sort_strategy", "public_id", "requested_model",
 		},
 		pgx.CopyFromSlice(len(rows), func(i int) ([]any, error) {
 			r := rows[i]
@@ -271,10 +305,26 @@ func (s *PG) InsertUsage(ctx context.Context, rows []usage.Record) error {
 				ni(r.GatewayTTFTMs), ni(r.UpstreamTTFTMs), ni(r.UpstreamFirstContent),
 				r.TotalDurationMs, ni(r.ChunkGapAvgMs), ni(r.ChunkGapMaxMs),
 				nf(r.InputPrice), nf(r.OutputPrice), nf(r.Cost), nullStr(r.TenantID), r.CreatedAt,
+				ni(r.TokenID), ni(r.ModelID), ni(r.ProviderID), ni(r.PriceVersionID),
+				ni(r.CachedInputTokens), ni(r.CacheWriteTokens), ni(r.ReasoningTokens),
+				nf(r.CachedInputCost), nf(r.CacheWriteCost), nf(r.ReasoningCost), nullRaw(r.UsageRaw),
+				nullStr(r.SortStrategy), nullStr(r.PublicID), nullStr(r.RequestedModel),
 			}, nil
 		}),
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if r.TokenID == nil {
+			continue
+		}
+		_, _ = s.pool.Exec(ctx, `
+			UPDATE tokens SET last_used_at=$2
+			WHERE id=$1 AND (last_used_at IS NULL OR last_used_at < $2)
+		`, *r.TokenID, r.CreatedAt)
+	}
+	return nil
 }
 
 func nullStr(s string) any {
@@ -303,4 +353,11 @@ func nf(p *float64) any {
 		return nil
 	}
 	return *p
+}
+
+func nullRaw(b []byte) any {
+	if len(b) == 0 {
+		return nil
+	}
+	return b
 }

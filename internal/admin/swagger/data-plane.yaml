@@ -1,0 +1,105 @@
+openapi: 3.0.3
+info:
+  title: AI Gateway Data Plane
+  version: 0.2.0
+  description: |
+    数据面协议。错误形状按协议区分，不使用管理面的 error.code 包装。
+    Chat 与 Responses 的流式响应是 text/event-stream。Swagger UI 不能执行 SSE。
+servers:
+  - url: /
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+    apiKeyHeader:
+      type: apiKey
+      in: header
+      name: x-api-key
+  parameters:
+    EndUser:
+      name: X-End-User-Id
+      in: header
+      schema: {type: string}
+    Session:
+      name: X-Session-Id
+      in: header
+      schema: {type: string}
+paths:
+  /healthz:
+    get:
+      summary: 健康检查
+      security: []
+      responses:
+        "200": {description: 数据库可用。Redis 不可用时正文标记 degraded}
+        "503": {description: 数据库不可用}
+  /v1/models:
+    get:
+      summary: 列出当前令牌可见的模型
+      responses:
+        "200": {description: 模型列表}
+        "401": {description: 无效密钥}
+  /v1/chat/completions:
+    post:
+      summary: Chat Completions
+      description: 流式响应是 SSE。Swagger UI 不能执行这条流。
+      parameters:
+        - $ref: "#/components/parameters/EndUser"
+        - $ref: "#/components/parameters/Session"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model: {type: string}
+                stream: {type: boolean}
+                messages: {type: array, items: {type: object}}
+      responses:
+        "200": {description: JSON 或 text/event-stream}
+        "401": {description: invalid_api_key}
+  /v1/responses:
+    post:
+      summary: Responses
+      description: 流式响应是 SSE。Swagger UI 不能执行这条流。
+      parameters:
+        - $ref: "#/components/parameters/EndUser"
+        - $ref: "#/components/parameters/Session"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model: {type: string}
+                stream: {type: boolean}
+      responses:
+        "200": {description: JSON 或 text/event-stream}
+        "401": {description: invalid_api_key}
+  /v1/messages:
+    post:
+      summary: Anthropic Messages
+      description: 流式响应是 SSE。Swagger UI 不能执行这条流。
+      parameters:
+        - $ref: "#/components/parameters/EndUser"
+        - $ref: "#/components/parameters/Session"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model: {type: string}
+                stream: {type: boolean}
+      responses:
+        "200": {description: JSON 或 text/event-stream}
+        "401": {description: InvalidAPIKey}
+security:
+  - bearer: []
+  - apiKeyHeader: []

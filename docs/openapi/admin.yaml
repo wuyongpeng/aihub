@@ -1,0 +1,288 @@
+openapi: 3.0.3
+info:
+  title: AI Gateway Admin API
+  version: 0.2.0
+  description: |
+    管理接口。成功体为 data，错误体为 error.code 与 error.message。
+    列表使用 page、page_size、total。
+    Swagger UI 不能执行 SSE；本文件也不包含数据面流式接口。
+servers:
+  - url: /admin/api
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: aigw_session
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: {type: integer}
+    Page:
+      name: page
+      in: query
+      schema: {type: integer, default: 1}
+    PageSize:
+      name: page_size
+      in: query
+      schema: {type: integer, default: 20, maximum: 100}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string}
+            message: {type: string}
+    Page:
+      type: object
+      properties:
+        items: {type: array, items: {}}
+        page: {type: integer}
+        page_size: {type: integer}
+        total: {type: integer}
+paths:
+  /register:
+    post:
+      summary: 注册普通用户
+      security: []
+      responses:
+        "201": {description: 已创建并登录，角色为 user}
+        "409": {description: 用户名已存在}
+  /login:
+    post:
+      summary: 登录
+      security: []
+      responses:
+        "200": {description: 已登录}
+        "401": {description: 用户名或密码错误, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /logout:
+    post:
+      summary: 退出
+      responses:
+        "200": {description: 已退出}
+  /me:
+    get:
+      summary: 当前管理员
+      responses:
+        "200": {description: 用户名}
+  /overview:
+    get:
+      summary: 总览
+      parameters:
+        - in: query
+          name: range
+          schema: {type: string, enum: [today, 7d]}
+      responses:
+        "200": {description: 汇总、趋势和最近调用}
+  /gateway-endpoint:
+    get:
+      summary: 网关接入端点
+      responses:
+        "200": {description: 单个对象，含 Base URL、来源 config 或 request_host、三条协议路径、healthz、版本和健康状态}
+  /model-endpoints:
+    get:
+      summary: 模型端点
+      parameters:
+        - in: query
+          name: model_id
+          schema: {type: integer}
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200": {description: 分页列表, content: {application/json: {schema: {$ref: "#/components/schemas/Page"}}}}
+  /projects:
+    get:
+      summary: 项目列表
+      responses:
+        "200": {description: 项目及计数}
+    post:
+      summary: 创建项目
+      responses:
+        "201": {description: 已创建}
+  /projects/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      summary: 项目详情
+      responses:
+        "200": {description: 项目}
+    put:
+      summary: 更新项目
+      responses:
+        "200": {description: 已更新}
+  /projects/{id}/stats:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      summary: 项目用量汇总
+      responses:
+        "200": {description: 汇总}
+  /projects/{id}/tokens:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      summary: 项目下的令牌
+      responses:
+        "200": {description: 令牌列表}
+    post:
+      summary: 创建令牌
+      responses:
+        "201": {description: 明文只返回这一次}
+  /tokens:
+    get:
+      summary: 跨项目令牌
+      parameters:
+        - in: query
+          name: project_id
+          schema: {type: integer}
+        - in: query
+          name: status
+          schema: {type: string}
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200": {description: 分页列表, content: {application/json: {schema: {$ref: "#/components/schemas/Page"}}}}
+  /tokens/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    put:
+      summary: 更新令牌范围和过期时间
+      responses:
+        "200": {description: 已更新}
+    delete:
+      summary: 删除令牌
+      responses:
+        "200": {description: 已删除}
+  /tokens/{id}/revoke:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      summary: 吊销令牌
+      responses:
+        "200": {description: 已吊销}
+  /tokens/{id}/disable:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      summary: 停用令牌
+      responses:
+        "200": {description: 已停用}
+  /end-users:
+    get:
+      summary: 终端用户
+      parameters:
+        - in: query
+          name: project_id
+          required: true
+          schema: {type: integer}
+        - in: query
+          name: q
+          schema: {type: string}
+      responses:
+        "200": {description: 用户列表}
+  /end-users/{id}/sessions:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      summary: 用户的会话
+      responses:
+        "200": {description: 会话列表}
+  /sessions/{id}/records:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      summary: 会话中的调用
+      responses:
+        "200": {description: 调用列表}
+  /providers:
+    get:
+      summary: 供应商列表
+      responses:
+        "200": {description: 密钥已掩码，超时单位为秒}
+    post:
+      summary: 创建供应商
+      responses:
+        "201": {description: 已创建}
+  /providers/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    put:
+      summary: 更新供应商
+      responses:
+        "200": {description: 密钥留空则保持原值}
+    delete:
+      summary: 删除供应商
+      responses:
+        "200": {description: 已删除}
+        "409": {description: 仍被路由引用, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /providers/{id}/test:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      summary: 测试连接
+      description: 任何 HTTP 响应都算可达。失败不改变启用状态。
+      responses:
+        "200": {description: 测试结果}
+  /models:
+    get:
+      summary: 模型列表
+      responses:
+        "200": {description: 含当前价格和路由}
+    post:
+      summary: 创建模型
+      responses:
+        "201": {description: 已创建}
+  /models/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    put:
+      summary: 更新模型
+      responses:
+        "200": {description: 已更新}
+    delete:
+      summary: 删除模型
+      responses:
+        "200": {description: 已删除}
+  /models/{id}/prices:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      summary: 价格历史
+      responses:
+        "200": {description: 只读历史}
+    post:
+      summary: 新增价格版本
+      responses:
+        "201": {description: 已创建}
+        "409": {description: 区间重叠, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /usage-records:
+    get:
+      summary: 调用日志
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200": {description: 分页记录}
+  /usage-records/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      summary: 单条调用
+      responses:
+        "200": {description: 记录详情}
+  /audit-logs:
+    get:
+      summary: 审计日志
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200": {description: 只追加，没有更新和删除}
+security:
+  - cookieAuth: []

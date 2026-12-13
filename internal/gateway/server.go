@@ -160,6 +160,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			"project_id", rec.ProjectID,
 			"duration_ms", rec.TotalDurationMs,
 			"stream", rec.IsStream,
+			"sort_strategy", rec.SortStrategy,
 		)
 	}()
 
@@ -180,6 +181,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 	}
 	rec.ProjectID = &principal.ProjectID
 	rec.TenantID = principal.TenantID
+	tokenID := principal.TokenID
+	rec.TokenID = &tokenID
 
 	body, err := readBody(tw, r, s.maxBody)
 	if err != nil {
@@ -192,9 +195,28 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		return
 	}
 	rec.IsStream = stream
-	rec.ModelAlias = modelName
+	if principal.Expired(time.Now()) {
+		s.fail(tw, &rec, protocol, apierr.InvalidAPIKey, "Invalid API key", reqID)
+		return
+	}
+	decision, err := s.store.EffectiveRouting(r.Context(), principal.ProjectID)
+	if err != nil {
+		log.Error("routing policy", "err", err)
+		s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
+		return
+	}
+	rec.SortStrategy = decision.AppliedSort
 	if modelName == "" {
-		s.fail(tw, &rec, protocol, apierr.InvalidRequest, "model is required", reqID)
+		if decision.ModelAlias == "" || decision.ModelStatus != "active" {
+			s.fail(tw, &rec, protocol, apierr.ModelNotFound, "Model not found", reqID)
+			return
+		}
+		modelName = decision.ModelAlias
+	}
+	rec.RequestedModel = modelName
+	rec.ModelAlias = modelName
+	if !principal.ModelAllowed(modelName) {
+		s.fail(tw, &rec, protocol, apierr.InvalidAPIKey, "Invalid API key", reqID)
 		return
 	}
 
@@ -231,6 +253,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
 		return
 	}
+	if resolved.ID != 0 {
+		modelID := resolved.ID
+		rec.ModelID = &modelID
+	}
 	if !contains(resolved.Protocols, protocol) {
 		s.fail(tw, &rec, protocol, apierr.ProtocolNotSupportedForModel,
 			"protocol "+protocol+" is not enabled for model "+modelName+"; available: "+join(resolved.Protocols), reqID)
@@ -264,8 +290,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		}
 	}
 
-	routes := make([]proxy.Route, 0, len(resolved.Routes))
-	for _, rt := range resolved.Routes {
+	ordered := append([]store.Route(nil), resolved.Routes...)
+	store.OrderRoutes(ordered, decision.SortStrategy)
+	routes := make([]proxy.Route, 0, len(ordered))
+	for _, rt := range ordered {
 		routes = append(routes, proxy.Route{
 			ProviderID:        rt.ProviderID,
 			ProviderName:      rt.ProviderName,
@@ -279,6 +307,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			TotalTimeout:      rt.Total,
 		})
 	}
+	price = priceForRoutes(r.Context(), s, ordered, price)
 	out := s.proxy.Serve(proxy.Input{
 		Context:            r.Context(),
 		Response:           tw,
@@ -291,7 +320,21 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		Started:            started,
 		ForwardMockHeaders: s.forwardMock,
 	})
-	fillRecord(&rec, out, price)
+	fillRecord(&rec, out, priceAfter(r.Context(), s, ordered, out, price))
+	rec.RequestedModel = modelName
+	if hit := hitRoute(ordered, out); hit != nil {
+		rec.PublicID = hit.PublicID
+		if hit.PublicID != "" {
+			rec.ModelAlias = hit.PublicID
+		}
+		if hit.ModelID != 0 {
+			id := hit.ModelID
+			rec.ModelID = &id
+		}
+	} else if resolved.PublicID != "" {
+		rec.PublicID = resolved.PublicID
+		rec.ModelAlias = resolved.PublicID
+	}
 	if lease != nil {
 		if n, ok := billable(out.InputTokens, out.OutputTokens, out.TotalTokens); ok {
 			lease.SetActual(n)
@@ -325,10 +368,30 @@ func fillRecord(rec *usage.Record, out proxy.Output, price *store.Price) {
 		rec.ChunkGapAvgMs = usage.MsPtr(out.ChunkGapAvg, true)
 		rec.ChunkGapMaxMs = usage.MsPtr(out.ChunkGapMax, true)
 	}
+	if out.ProviderID != 0 {
+		id := out.ProviderID
+		rec.ProviderID = &id
+	}
+	parsed := usage.ParseUsage(out.UsageRaw)
+	rec.CachedInputTokens = parsed.CachedInput
+	rec.CacheWriteTokens = parsed.CacheWrite
+	rec.ReasoningTokens = parsed.Reasoning
+	rec.UsageRaw = parsed.Raw
 	if price != nil {
 		rec.InputPrice = &price.Input
 		rec.OutputPrice = &price.Output
-		rec.Cost = usage.Cost(rec.InputTokens, rec.OutputTokens, price.Input, price.Output)
+		if price.ID != 0 {
+			id := price.ID
+			rec.PriceVersionID = &id
+		}
+		charge := usage.ChargeUsage(rec.InputTokens, rec.OutputTokens, rec.CachedInputTokens, rec.CacheWriteTokens, rec.ReasoningTokens, usage.Price{
+			ID: price.ID, Input: price.Input, Output: price.Output,
+			CachedInput: price.CachedInput, CacheWrite: price.CacheWrite, Reasoning: price.Reasoning,
+		})
+		rec.Cost = charge.Total
+		rec.CachedInputCost = charge.CachedInputCost
+		rec.CacheWriteCost = charge.CacheWriteCost
+		rec.ReasoningCost = charge.ReasoningCost
 	}
 	if out.ErrorCode == "" {
 		rec.Status = "success"
@@ -353,7 +416,8 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, "chat", apierr.InvalidAPIKey, "Invalid API key", reqID)
 		return
 	}
-	if _, err := s.store.Authenticate(r.Context(), auth.HashKey(key)); err != nil {
+	principal, err := s.store.Authenticate(r.Context(), auth.HashKey(key))
+	if err != nil || principal.Expired(time.Now()) {
 		apierr.Write(w, "chat", apierr.InvalidAPIKey, "Invalid API key", reqID)
 		return
 	}
@@ -478,6 +542,41 @@ func billable(in, out, total *int64) (int64, bool) {
 		return *total, true
 	}
 	return 0, false
+}
+
+func priceForRoutes(ctx context.Context, s *Server, routes []store.Route, fallback *store.Price) *store.Price {
+	if len(routes) == 0 || routes[0].ModelID == 0 {
+		return fallback
+	}
+	p, ok, err := s.store.CurrentPrice(ctx, routes[0].ModelID, time.Now())
+	if err != nil || !ok {
+		return fallback
+	}
+	return &p
+}
+
+func priceAfter(ctx context.Context, s *Server, routes []store.Route, out proxy.Output, fallback *store.Price) *store.Price {
+	hit := hitRoute(routes, out)
+	if hit == nil || hit.ModelID == 0 {
+		return fallback
+	}
+	p, ok, err := s.store.CurrentPrice(ctx, hit.ModelID, time.Now())
+	if err != nil || !ok {
+		return fallback
+	}
+	return &p
+}
+
+func hitRoute(routes []store.Route, out proxy.Output) *store.Route {
+	for i := range routes {
+		if out.ProviderID != 0 && routes[i].ProviderID == out.ProviderID && (out.UpstreamModel == "" || routes[i].UpstreamModel == out.UpstreamModel) {
+			return &routes[i]
+		}
+	}
+	if len(routes) == 1 {
+		return &routes[0]
+	}
+	return nil
 }
 
 func contains(ss []string, v string) bool {

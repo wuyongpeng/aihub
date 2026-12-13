@@ -23,6 +23,18 @@ func main() {
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) { serve(w, r, "chat") })
 	mux.HandleFunc("/v1/responses", func(w http.ResponseWriter, r *http.Request) { serve(w, r, "responses") })
 	mux.HandleFunc("/v1/messages", func(w http.ResponseWriter, r *http.Request) { serve(w, r, "messages") })
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[
+			{"id":"gpt-4o-mini","object":"model","owned_by":"openai"},
+			{"id":"gpt-4o","object":"model","owned_by":"openai"},
+			{"id":"gpt-3.5-turbo","object":"model","owned_by":"openai"},
+			{"id":"fail-500","object":"model","owned_by":"openai"},
+			{"id":"claude-3-5-sonnet","object":"model","owned_by":"anthropic"},
+			{"id":"deepseek/deepseek-chat-v3.1","object":"model","owned_by":"deepseek","pricing":{"prompt":"0.00000027","completion":"0.0000011"}},
+			{"id":"deepseek/deepseek-v3.1","object":"model","owned_by":"deepseek"}
+		]}`))
+	})
 	fmt.Println("mock upstream listening on", *addr)
 	if err := http.ListenAndServe(*addr, mux); err != nil {
 		panic(err)

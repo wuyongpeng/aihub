@@ -15,6 +15,7 @@ import (
 	"aihub/internal/protocol/messages"
 	"aihub/internal/protocol/responses"
 	"aihub/internal/sse"
+	"aihub/internal/usage"
 )
 
 // firstByteWatch 保证「已经读到首字节」和「首包定时器触发」不会互相覆盖。
@@ -411,6 +412,9 @@ func applyObserver(out *Output, obs streamObserver) {
 	out.InputTokens = in
 	out.OutputTokens = o
 	out.TotalTokens = total
+	if raw, ok := obs.(interface{ UsageRaw() []byte }); ok {
+		out.UsageRaw = raw.UsageRaw()
+	}
 	if out.FinishReason == "" {
 		out.FinishReason = obs.FinishReason()
 	}
@@ -596,8 +600,8 @@ func (p *Proxy) writeFull(in Input, plan Plan, resp *http.Response, out *Output,
 	if plan.Mode == modeResponsesToChat {
 		converted, err := convert.ChatJSONToResponses(body, in.ModelAlias, "resp_"+in.RequestID)
 		if err != nil {
-		out.ErrorCode = apierr.UpstreamError
-		out.ErrorMessage = err.Error()
+			out.ErrorCode = apierr.UpstreamError
+			out.ErrorMessage = err.Error()
 			out.Retryable = false
 			return *out
 		}
@@ -627,6 +631,7 @@ func (p *Proxy) writeFull(in Input, plan Plan, resp *http.Response, out *Output,
 	out.InputTokens = inTok
 	out.OutputTokens = outTok
 	out.TotalTokens = total
+	out.UsageRaw = usage.ObjectUsage(body)
 	out.FinishReason = finish
 	if saw {
 		out.HasFirstContent = true

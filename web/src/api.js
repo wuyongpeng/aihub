@@ -28,7 +28,9 @@ export async function api(path, { method = "GET", body, query } = {}) {
     }
   }
   if (!res.ok) {
-    throw new ApiError(res.status, data?.error || res.statusText);
+    const message = data?.error?.message || (typeof data?.error === "string" ? data.error : res.statusText);
+    throw new ApiError(res.status, message);
   }
+  if (data && Object.prototype.hasOwnProperty.call(data, "data")) return data.data;
   return data;
 }

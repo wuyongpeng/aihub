@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 
 	"aihub/internal/sse"
+	"aihub/internal/usage"
 )
 
 type Request struct {
@@ -44,10 +45,12 @@ type Observer struct {
 	finish string
 	in     *int64
 	out    *int64
+	raw    []byte
 }
 
-func (o *Observer) SawContent() bool { return o.saw }
+func (o *Observer) SawContent() bool     { return o.saw }
 func (o *Observer) FinishReason() string { return o.finish }
+func (o *Observer) UsageRaw() []byte     { return o.raw }
 
 func (o *Observer) Usage() (in, out, total *int64) {
 	if o.in == nil && o.out == nil {
@@ -79,6 +82,16 @@ func (o *Observer) Observe(ev sse.Event) {
 	}
 	if json.Unmarshal([]byte(ev.Data), &p) != nil {
 		return
+	}
+	var envelope struct {
+		Message struct {
+			Usage json.RawMessage `json:"usage"`
+		} `json:"message"`
+		Usage json.RawMessage `json:"usage"`
+	}
+	if json.Unmarshal([]byte(ev.Data), &envelope) == nil {
+		o.raw = usage.MergeRaw(o.raw, envelope.Message.Usage)
+		o.raw = usage.MergeRaw(o.raw, envelope.Usage)
 	}
 	typ := p.Type
 	if typ == "" {

@@ -2,7 +2,7 @@ MASTER ?= 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export AIGW_MASTER_KEY ?= $(MASTER)
 export AIGW_COOKIE_SECRET ?= dev-cookie-secret-change-me
 
-.PHONY: build test run seed mock bench web tidy deps
+.PHONY: build test run seed mock bench web tidy deps docs-check
 
 build: web
 	mkdir -p bin
@@ -17,7 +17,10 @@ web:
 	mkdir -p internal/webui/dist
 	cp -R web/dist/. internal/webui/dist/
 
-test:
+docs-check:
+	go run ./cmd/docscheck
+
+test: docs-check
 	go test ./...
 
 run:

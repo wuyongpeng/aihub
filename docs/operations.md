@@ -1,0 +1,25 @@
+# 运行
+
+## 对外基址
+
+`server.public_base_url` 或环境变量 `AIGW_PUBLIC_BASE_URL`。接入端点接口在配置了它时用来源 `config`，否则用当前请求的 Host，来源 `request_host`。复制出来的地址应能直接访问对应的数据面路径。
+
+## Redis 降级
+
+限流和熔断依赖 Redis。Redis 不可用时限流放行，健康检查把状态标成 `degraded`，数据库不可用时标成 `error`。用量队列不经过 Redis。
+
+## 退出
+
+进程收到 SIGINT 或 SIGTERM 后停止接收新连接，并等待 `server.shutdown_timeout`。用量队列在关闭前尽量刷完。
+
+## 价格缓存
+
+模型路由和当前价格缓存在进程内，时长是 `catalog_cache_ttl`，默认约 5 秒。保存新价格后，新请求最多约 5 秒生效。缓存按请求开始时间锁定版本，进行中的请求不改价。
+
+## 数据库
+
+迁移在 `migrations/`，并复制到 `internal/store/migrations` 供进程嵌入。`001` 是初始结构，`002` 只加列和 `audit_logs`，不删除列，不改历史费用。已有库启动时会自动补 `002`。空库重建用 `scripts/rebuild-db.sh`，它会删掉并重建数据库，先停掉网关。
+
+## 超时
+
+供应商超时在接口里用秒，库里用毫秒。每一项必须大于 0 且不超过 600 秒，不要求一项比另一项更大。连接测试对 Base URL 发 GET，任何 HTTP 响应都算可达，网络错误算失败，不修改启用状态。

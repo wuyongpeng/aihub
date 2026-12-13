@@ -20,6 +20,7 @@ import (
 	"aihub/internal/ratelimit"
 	"aihub/internal/store"
 	"aihub/internal/usage"
+	"aihub/internal/version"
 	"aihub/internal/webui"
 
 	"github.com/go-chi/chi/v5"
@@ -62,6 +63,13 @@ func main() {
 		log.Error("migrate", "err", err)
 		os.Exit(1)
 	}
+	if diffs, err := pg.ListModelMigrationDiffs(ctx); err != nil {
+		log.Error("model migration diffs", "err", err)
+	} else {
+		for _, d := range diffs {
+			log.Warn("model kept unsplit", "model_id", d.ModelID, "alias", d.Alias, "reason", d.Reason, "routes", string(d.Routes))
+		}
+	}
 	rdb := redis.NewClient(&redis.Options{
 		Addr:         cfg.Redis.Addr,
 		Password:     cfg.Redis.Password,
@@ -80,7 +88,9 @@ func main() {
 		return rdb.Ping(ctx).Err()
 	}), log, cfg.Proxy.KeepaliveInterval, cfg.CatalogCacheTTL, cfg.Server.MaxBodyBytes, cfg.Proxy.ForwardMockHeaders)
 	gw.SetLimitsCache(cfg.RateLimit.ConfigCacheTTL)
-	adm := admin.New(pg, cfg.Security.CookieSecret)
+	adm := admin.New(pg, cfg.Security.CookieSecret, cfg.Server.PublicBaseURL, version.Version, func(ctx context.Context) error {
+		return rdb.Ping(ctx).Err()
+	})
 
 	r := chi.NewRouter()
 	gw.Routes(r)

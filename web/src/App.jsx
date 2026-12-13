@@ -1,23 +1,66 @@
 import React, { useEffect, useState } from "react";
-import { BrowserRouter, Route, Routes, useLocation, useNavigate, Outlet } from "react-router-dom";
-import { Button, Layout, Menu, Spin } from "antd";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, Outlet } from "react-router-dom";
+import { Button, Layout, Spin } from "antd";
 import { api } from "./api";
 import Login from "./pages/Login";
 import Overview from "./pages/Overview";
 import Projects from "./pages/Projects";
 import Users from "./pages/Users";
+import Tokens from "./pages/Tokens";
 import Models from "./pages/Models";
-import Records from "./pages/Records";
+import Providers from "./pages/Providers";
+import Logs from "./pages/Logs";
+import Playground from "./pages/Playground";
+import Audit from "./pages/Audit";
+import Routing from "./pages/Routing";
 
-const { Sider, Header, Content } = Layout;
+const { Sider, Content } = Layout;
 
-const items = [
-  { key: "/", label: "总览" },
-  { key: "/projects", label: "项目" },
-  { key: "/users", label: "用户与会话" },
-  { key: "/models", label: "模型" },
-  { key: "/records", label: "调用记录" },
+const chatItems = [{ key: "/playground", label: "游乐场" }];
+const userRegularItems = [
+  { key: "/", label: "概览" },
+  { key: "/tokens", label: "令牌" },
+  { key: "/routing", label: "路由策略" },
+  { key: "/logs", label: "请求日志" },
 ];
+const adminRegularItems = [
+  { key: "/", label: "概览" },
+  { key: "/tokens", label: "令牌" },
+  { key: "/logs", label: "请求日志" },
+];
+const adminItems = [
+  { key: "/projects", label: "项目" },
+  { key: "/users", label: "终端用户" },
+  { key: "/models", label: "模型" },
+  { key: "/providers", label: "供应商" },
+  { key: "/routing", label: "路由策略" },
+  { key: "/audit", label: "操作审计" },
+];
+
+const adminPaths = adminItems.filter((item) => item.key !== "/routing").map((item) => item.key);
+
+function isAdminPath(pathname) {
+  return adminPaths.some((path) => pathname === path || pathname.startsWith(path + "/"));
+}
+
+function NavGroup({ title, items, selected, onSelect }) {
+  return (
+    <div className="nav-group">
+      <div className="nav-label">{title}</div>
+      {items.map((item) => (
+        <button
+          key={item.key}
+          type="button"
+          className={selected === item.key ? "nav-item active" : "nav-item"}
+          aria-current={selected === item.key ? "page" : undefined}
+          onClick={() => onSelect(item.key)}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function Shell() {
   const nav = useNavigate();
@@ -36,23 +79,28 @@ function Shell() {
     return <div className="login-wrap"><Spin /></div>;
   }
 
+  const admin = me.role === "admin";
+  const selected = loc.pathname === "/" ? "/" : loc.pathname;
+  if (!admin && isAdminPath(loc.pathname)) {
+    return <Navigate to="/" replace />;
+  }
+
   return (
-    <Layout style={{ minHeight: "100vh", background: "#f4f1ea" }}>
-      <Sider width={216} style={{ background: "#1c2430" }}>
-        <div className="brand">AI 网关<span>项目 · 模型 · 用量</span></div>
-        <Menu
-          theme="dark"
-          mode="inline"
-          selectedKeys={[loc.pathname === "/" ? "/" : loc.pathname]}
-          items={items}
-          style={{ background: "#1c2430" }}
-          onClick={({ key }) => nav(key)}
-        />
-      </Sider>
-      <Layout style={{ background: "#f4f1ea" }}>
-        <Header style={{ background: "transparent", display: "flex", justifyContent: "flex-end", alignItems: "center", padding: "0 24px" }}>
-          <span className="hint" style={{ marginRight: 12 }}>{me.username}</span>
+    <Layout className="shell">
+      <Sider width={220} className="sider" theme="light">
+        <div className="brand">
+          <img className="brand-mark" src="/icon.svg" alt="" />
+          <span className="brand-name">TokenFlux</span>
+        </div>
+        <nav className="sider-nav" aria-label="主导航">
+          <NavGroup title="聊天" items={chatItems} selected={selected} onSelect={nav} />
+          <NavGroup title="常规" items={admin ? adminRegularItems : userRegularItems} selected={selected} onSelect={nav} />
+          {admin ? <NavGroup title="管理" items={adminItems} selected={selected} onSelect={nav} /> : null}
+        </nav>
+        <div className="sider-foot">
+          <span>{me.username}</span>
           <Button
+            size="small"
             onClick={async () => {
               await api("/logout", { method: "POST" });
               nav("/login");
@@ -60,7 +108,9 @@ function Shell() {
           >
             退出
           </Button>
-        </Header>
+        </div>
+      </Sider>
+      <Layout className="main">
         <Content>
           <Outlet />
         </Content>
@@ -76,10 +126,17 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/" element={<Shell />}>
           <Route index element={<Overview />} />
+          <Route path="playground" element={<Playground />} />
           <Route path="projects" element={<Projects />} />
           <Route path="users" element={<Users />} />
+          <Route path="tokens" element={<Tokens />} />
           <Route path="models" element={<Models />} />
-          <Route path="records" element={<Records />} />
+          <Route path="providers" element={<Providers />} />
+          <Route path="logs" element={<Logs />} />
+          <Route path="routing" element={<Routing />} />
+          <Route path="audit" element={<Audit />} />
+          <Route path="records" element={<Navigate to="/logs" replace />} />
+          <Route path="endpoint" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </BrowserRouter>

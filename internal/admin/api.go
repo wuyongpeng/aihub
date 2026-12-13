@@ -2,8 +2,10 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -15,20 +17,33 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+type ctxKey int
+
+const userKey ctxKey = 1
+const roleKey ctxKey = 2
+
 type API struct {
-	store  *store.PG
-	secret string
+	store         *store.PG
+	secret        string
+	publicBaseURL string
+	version       string
+	pingRedis     func(context.Context) error
 }
 
-func New(st *store.PG, secret string) *API {
-	return &API{store: st, secret: secret}
+func New(st *store.PG, secret, publicBaseURL, ver string, pingRedis func(context.Context) error) *API {
+	return &API{store: st, secret: secret, publicBaseURL: publicBaseURL, version: ver, pingRedis: pingRedis}
 }
 
 func (a *API) Routes(r chi.Router) {
 	r.Post("/login", a.login)
+	r.Post("/register", a.register)
 	r.Post("/logout", a.logout)
 	r.Group(func(r chi.Router) {
 		r.Use(a.middleware)
+		r.Get("/docs", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/admin/api/docs/", http.StatusFound)
+		})
+		r.Get("/docs/*", a.docs)
 		r.Get("/me", a.me)
 		r.Get("/overview", a.overview)
 		r.Get("/projects", a.listProjects)
@@ -38,7 +53,15 @@ func (a *API) Routes(r chi.Router) {
 		r.Get("/projects/{id}/stats", a.projectStats)
 		r.Get("/projects/{id}/tokens", a.listTokens)
 		r.Post("/projects/{id}/tokens", a.createToken)
+		r.Get("/tokens", a.listAllTokens)
+		r.Put("/tokens/{id}", a.updateToken)
 		r.Post("/tokens/{id}/revoke", a.revokeToken)
+		r.Post("/tokens/{id}/disable", a.disableToken)
+		r.Delete("/tokens/{id}", a.deleteToken)
+		r.Get("/gateway-endpoint", a.gatewayEndpoint)
+		r.Get("/model-endpoints", a.modelEndpoints)
+		r.Get("/audit-logs", a.listAudit)
+		r.Post("/providers/{id}/test", a.testProvider)
 		r.Get("/end-users", a.listUsers)
 		r.Get("/end-users/{id}/sessions", a.listSessions)
 		r.Get("/sessions/{id}/records", a.sessionRecords)
@@ -48,12 +71,20 @@ func (a *API) Routes(r chi.Router) {
 		r.Delete("/providers/{id}", a.deleteProvider)
 		r.Get("/models", a.listModels)
 		r.Post("/models", a.createModel)
+		r.Post("/models/import", a.importModels)
+		r.Get("/models/migration-diffs", a.modelMigrationDiffs)
+		r.Post("/providers/{id}/model-list", a.fetchProviderModels)
 		r.Put("/models/{id}", a.updateModel)
 		r.Delete("/models/{id}", a.deleteModel)
 		r.Get("/models/{id}/prices", a.listPrices)
 		r.Post("/models/{id}/prices", a.addPrice)
 		r.Get("/usage-records", a.listUsage)
 		r.Get("/usage-records/{id}", a.getUsage)
+		r.Get("/routing-policies", a.listRouting)
+		r.Get("/routing-policies/global", a.getGlobalRouting)
+		r.Put("/routing-policies/global", a.putGlobalRouting)
+		r.Put("/routing-policies/projects/{project_id}", a.putProjectRouting)
+		r.Put("/routing-policies/self", a.putSelfRouting)
 	})
 }
 
@@ -64,11 +95,18 @@ func (a *API) middleware(next http.Handler) http.Handler {
 			writeErr(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		if _, _, err := verify(a.secret, c.Value, time.Now()); err != nil {
+		_, name, role, err := verify(a.secret, c.Value, time.Now())
+		if err != nil {
 			writeErr(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		next.ServeHTTP(w, r)
+		if !roleAllows(role, r.Method, r.URL.Path) {
+			writeErr(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		ctx := context.WithValue(r.Context(), userKey, name)
+		ctx = context.WithValue(ctx, roleKey, role)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -81,28 +119,30 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "username and password are required")
 		return
 	}
-	id, hash, err := a.store.AdminByUsername(r.Context(), req.Username)
+	id, hash, role, err := a.store.AdminByUsername(r.Context(), req.Username)
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)) != nil {
+		a.auditUser(r, req.Username, "login", "admin", req.Username, "error", nil, nil, errors.New("invalid username or password"))
 		writeErr(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
-	setCookie(w, a.secret, id, req.Username)
-	writeJSON(w, http.StatusOK, map[string]any{"username": req.Username})
+	setCookie(w, a.secret, id, req.Username, role)
+	a.auditUser(r, req.Username, "login", "admin", req.Username, "ok", nil, map[string]string{"username": req.Username, "role": role}, nil)
+	writeData(w, http.StatusOK, map[string]any{"username": req.Username, "role": role})
 }
 
 func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 	clearCookie(w)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeData(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (a *API) me(w http.ResponseWriter, r *http.Request) {
 	c, _ := r.Cookie(cookieName)
-	_, name, err := verify(a.secret, c.Value, time.Now())
+	_, name, role, err := verify(a.secret, c.Value, time.Now())
 	if err != nil {
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"username": name})
+	writeData(w, http.StatusOK, map[string]string{"username": name, "role": role})
 }
 
 func (a *API) overview(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +152,7 @@ func (a *API) overview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, ov)
+	writeData(w, http.StatusOK, ov)
 }
 
 func (a *API) listProjects(w http.ResponseWriter, r *http.Request) {
@@ -121,7 +161,7 @@ func (a *API) listProjects(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": items})
+	writeData(w, 200, map[string]any{"items": items})
 }
 
 func (a *API) createProject(w http.ResponseWriter, r *http.Request) {
@@ -132,10 +172,12 @@ func (a *API) createProject(w http.ResponseWriter, r *http.Request) {
 	}
 	got, err := a.store.CreateProject(r.Context(), project)
 	if err != nil {
+		a.audit(r, "project.create", "project", "", "error", nil, nil, err)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	writeJSON(w, 201, got)
+	a.audit(r, "project.create", "project", strconv.FormatInt(got.ID, 10), "ok", nil, got, nil)
+	writeData(w, 201, got)
 }
 
 func (a *API) getProject(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +190,7 @@ func (a *API) getProject(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	writeJSON(w, 200, got)
+	writeData(w, 200, got)
 }
 
 func (a *API) updateProject(w http.ResponseWriter, r *http.Request) {
@@ -161,13 +203,24 @@ func (a *API) updateProject(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "name is required")
 		return
 	}
+	before, _ := a.store.GetProject(r.Context(), id)
 	project.ID = id
 	got, err := a.store.UpdateProject(r.Context(), project)
 	if err != nil {
+		action := "project.update"
+		if project.Status == "disabled" {
+			action = "project.disable"
+		}
+		a.audit(r, action, "project", strconv.FormatInt(id, 10), "error", before, nil, err)
 		writeStoreErr(w, err)
 		return
 	}
-	writeJSON(w, 200, got)
+	action := "project.update"
+	if got.Status == "disabled" && before.Status != "disabled" {
+		action = "project.disable"
+	}
+	a.audit(r, action, "project", strconv.FormatInt(id, 10), "ok", before, got, nil)
+	writeData(w, 200, got)
 }
 
 func (a *API) projectStats(w http.ResponseWriter, r *http.Request) {
@@ -181,7 +234,7 @@ func (a *API) projectStats(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, sum)
+	writeData(w, 200, sum)
 }
 
 func (a *API) listTokens(w http.ResponseWriter, r *http.Request) {
@@ -194,7 +247,7 @@ func (a *API) listTokens(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": items})
+	writeData(w, 200, map[string]any{"items": items})
 }
 
 func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
@@ -203,21 +256,32 @@ func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name string `json:"name"`
+		Name           string     `json:"name"`
+		ExpiresAt      *time.Time `json:"expires_at"`
+		ModelScopeMode string     `json:"model_scope_mode"`
+		AllowedModels  []string   `json:"allowed_models"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
+	if req.ModelScopeMode == "" {
+		req.ModelScopeMode = "all"
+	}
+	if req.ModelScopeMode != "all" && req.ModelScopeMode != "allowlist" {
+		writeErr(w, 400, "model_scope_mode must be all or allowlist")
+		return
+	}
 	plain, prefix, hash, err := auth.NewKey()
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	k, err := a.store.InsertToken(r.Context(), id, req.Name, prefix, hash)
+	k, err := a.store.InsertTokenFull(r.Context(), id, req.Name, prefix, hash, req.ModelScopeMode, req.AllowedModels, req.ExpiresAt)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	a.audit(r, "token.create", "token", strconv.FormatInt(k.ID, 10), "ok", nil, publicToken(k), nil)
 	k.Plaintext = plain
-	writeJSON(w, 201, k)
+	writeData(w, 201, k)
 }
 
 func (a *API) revokeToken(w http.ResponseWriter, r *http.Request) {
@@ -225,11 +289,15 @@ func (a *API) revokeToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	before, _ := a.store.GetToken(r.Context(), id)
 	if err := a.store.RevokeToken(r.Context(), id); err != nil {
+		a.audit(r, "token.revoke", "token", strconv.FormatInt(id, 10), "error", publicToken(before), nil, err)
 		writeStoreErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]string{"status": "revoked"})
+	after, _ := a.store.GetToken(r.Context(), id)
+	a.audit(r, "token.revoke", "token", strconv.FormatInt(id, 10), "ok", publicToken(before), publicToken(after), nil)
+	writeData(w, 200, map[string]string{"status": "revoked"})
 }
 
 func (a *API) listUsers(w http.ResponseWriter, r *http.Request) {
@@ -243,7 +311,7 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": items})
+	writeData(w, 200, map[string]any{"items": items})
 }
 
 func (a *API) listSessions(w http.ResponseWriter, r *http.Request) {
@@ -256,7 +324,7 @@ func (a *API) listSessions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": items})
+	writeData(w, 200, map[string]any{"items": items})
 }
 
 func (a *API) sessionRecords(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +345,7 @@ func (a *API) sessionRecords(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": items, "total": total, "session": sess})
+	writeData(w, 200, map[string]any{"items": items, "total": total, "session": sess})
 }
 
 func (a *API) listProviders(w http.ResponseWriter, r *http.Request) {
@@ -286,7 +354,7 @@ func (a *API) listProviders(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": items})
+	writeData(w, 200, map[string]any{"items": items})
 }
 
 func (a *API) createProvider(w http.ResponseWriter, r *http.Request) {
@@ -296,10 +364,12 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	got, err := a.store.CreateProvider(r.Context(), in)
 	if err != nil {
+		a.audit(r, "provider.create", "provider", "", "error", nil, nil, err)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	writeJSON(w, 201, got)
+	a.audit(r, "provider.create", "provider", strconv.FormatInt(got.ID, 10), "ok", nil, got, nil)
+	writeData(w, 201, got)
 }
 
 func (a *API) updateProvider(w http.ResponseWriter, r *http.Request) {
@@ -313,10 +383,12 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	got, err := a.store.UpdateProvider(r.Context(), id, in)
 	if err != nil {
+		a.audit(r, "provider.update", "provider", strconv.FormatInt(id, 10), "error", nil, nil, err)
 		writeStoreErr(w, err)
 		return
 	}
-	writeJSON(w, 200, got)
+	a.audit(r, "provider.update", "provider", strconv.FormatInt(id, 10), "ok", nil, got, nil)
+	writeData(w, 200, got)
 }
 
 func (a *API) deleteProvider(w http.ResponseWriter, r *http.Request) {
@@ -325,10 +397,12 @@ func (a *API) deleteProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.store.DeleteProvider(r.Context(), id); err != nil {
+		a.audit(r, "provider.delete", "provider", strconv.FormatInt(id, 10), "error", nil, nil, err)
 		writeStoreErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]string{"status": "deleted"})
+	a.audit(r, "provider.delete", "provider", strconv.FormatInt(id, 10), "ok", nil, map[string]string{"status": "deleted"}, nil)
+	writeData(w, 200, map[string]string{"status": "deleted"})
 }
 
 func (a *API) listModels(w http.ResponseWriter, r *http.Request) {
@@ -337,7 +411,7 @@ func (a *API) listModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": items})
+	writeData(w, 200, map[string]any{"items": items})
 }
 
 func (a *API) createModel(w http.ResponseWriter, r *http.Request) {
@@ -345,12 +419,17 @@ func (a *API) createModel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if in.Status == "" || in.Status == "active" || in.Status == "enabled" {
+		in.Status = "disabled"
+	}
 	got, err := a.store.CreateModel(r.Context(), in)
 	if err != nil {
+		a.audit(r, "model.create", "model", "", "error", nil, nil, err)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	writeJSON(w, 201, got)
+	a.audit(r, "model.create", "model", strconv.FormatInt(got.ID, 10), "ok", nil, got, nil)
+	writeData(w, 201, got)
 }
 
 func (a *API) updateModel(w http.ResponseWriter, r *http.Request) {
@@ -362,12 +441,25 @@ func (a *API) updateModel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if in.Status == "active" || in.Status == "enabled" {
+		okPrice, err := a.store.HasSellingPrice(r.Context(), id)
+		if err != nil {
+			writeStoreErr(w, err)
+			return
+		}
+		if !okPrice {
+			writeErr(w, 400, "未填写对外售价，不能启用")
+			return
+		}
+	}
 	got, err := a.store.UpdateModel(r.Context(), id, in)
 	if err != nil {
+		a.audit(r, "model.update", "model", strconv.FormatInt(id, 10), "error", nil, nil, err)
 		writeStoreErr(w, err)
 		return
 	}
-	writeJSON(w, 200, got)
+	a.audit(r, "model.update", "model", strconv.FormatInt(id, 10), "ok", nil, got, nil)
+	writeData(w, 200, got)
 }
 
 func (a *API) deleteModel(w http.ResponseWriter, r *http.Request) {
@@ -376,10 +468,12 @@ func (a *API) deleteModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.store.DeleteModel(r.Context(), id); err != nil {
+		a.audit(r, "model.delete", "model", strconv.FormatInt(id, 10), "error", nil, nil, err)
 		writeStoreErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]string{"status": "deleted"})
+	a.audit(r, "model.delete", "model", strconv.FormatInt(id, 10), "ok", nil, map[string]string{"status": "deleted"}, nil)
+	writeData(w, 200, map[string]string{"status": "deleted"})
 }
 
 func (a *API) listPrices(w http.ResponseWriter, r *http.Request) {
@@ -392,7 +486,7 @@ func (a *API) listPrices(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": items})
+	writeData(w, 200, map[string]any{"items": items})
 }
 
 func (a *API) addPrice(w http.ResponseWriter, r *http.Request) {
@@ -401,29 +495,47 @@ func (a *API) addPrice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		InputPrice  float64   `json:"input_price"`
-		OutputPrice float64   `json:"output_price"`
-		EffectiveAt time.Time `json:"effective_at"`
+		InputPrice       float64    `json:"input_price"`
+		OutputPrice      float64    `json:"output_price"`
+		CachedInputPrice *float64   `json:"cached_input_price"`
+		CacheWritePrice  *float64   `json:"cache_write_price"`
+		ReasoningPrice   *float64   `json:"reasoning_price"`
+		Currency         string     `json:"currency"`
+		EffectiveFrom    time.Time  `json:"effective_from"`
+		EffectiveAt      time.Time  `json:"effective_at"`
+		EffectiveUntil   *time.Time `json:"effective_until"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, "invalid body")
 		return
 	}
-	got, err := a.store.AddPrice(r.Context(), id, req.InputPrice, req.OutputPrice, req.EffectiveAt)
+	at := req.EffectiveFrom
+	if at.IsZero() {
+		at = req.EffectiveAt
+	}
+	user, _ := r.Context().Value(userKey).(string)
+	got, err := a.store.AddPrice(r.Context(), id, store.ModelPrice{
+		InputPrice: req.InputPrice, OutputPrice: req.OutputPrice,
+		CachedInputPrice: req.CachedInputPrice, CacheWritePrice: req.CacheWritePrice, ReasoningPrice: req.ReasoningPrice,
+		Currency: req.Currency, EffectiveAt: at, EffectiveUntil: req.EffectiveUntil, CreatedBy: &user,
+	})
 	if err != nil {
-		writeErr(w, 400, err.Error())
+		a.audit(r, "price.create", "model_price", strconv.FormatInt(id, 10), "error", nil, nil, err)
+		writeStoreErr(w, err)
 		return
 	}
-	writeJSON(w, 201, got)
+	a.audit(r, "price.create", "model_price", strconv.FormatInt(got.ID, 10), "ok", nil, got, nil)
+	writeData(w, 201, got)
 }
 
 func (a *API) listUsage(w http.ResponseWriter, r *http.Request) {
+	page, size := pageOf(r)
 	items, total, err := a.store.ListUsage(r.Context(), usageFilter(r))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": items, "total": total})
+	writeData(w, 200, paged(items, page, size, total))
 }
 
 func (a *API) getUsage(w http.ResponseWriter, r *http.Request) {
@@ -436,18 +548,26 @@ func (a *API) getUsage(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	writeJSON(w, 200, row)
+	writeData(w, 200, row)
 }
 
 func usageFilter(r *http.Request) store.UsageFilter {
 	q := r.URL.Query()
+	page, size := pageOf(r)
+	offset := (page - 1) * size
+	if q.Get("page") == "" {
+		if off := atoi(q.Get("offset")); off > 0 {
+			offset = off
+		}
+	}
 	f := store.UsageFilter{
 		ModelAlias: q.Get("model"),
 		Protocol:   q.Get("protocol"),
 		Status:     q.Get("status"),
 		SessionID:  q.Get("session_id"),
-		Limit:      atoi(q.Get("limit")),
-		Offset:     atoi(q.Get("offset")),
+		Provider:   q.Get("provider"),
+		Limit:      size,
+		Offset:     offset,
 	}
 	if v := q.Get("project_id"); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
@@ -481,17 +601,36 @@ func window(r *http.Request) (time.Time, time.Time, string) {
 	return now.AddDate(0, 0, -7), now.Add(time.Second), "7d"
 }
 
+func pageOf(r *http.Request) (int, int) {
+	page := atoi(r.URL.Query().Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	size := atoi(r.URL.Query().Get("page_size"))
+	if size <= 0 {
+		size = atoi(r.URL.Query().Get("limit"))
+	}
+	if size <= 0 {
+		size = 20
+	}
+	if size > 100 {
+		size = 100
+	}
+	return page, size
+}
+
 func decodeProvider(w http.ResponseWriter, r *http.Request) (store.ProviderInput, bool) {
 	var req struct {
-		Name               string `json:"name"`
-		ProtocolFamily     string `json:"protocol_family"`
-		SupportsResponses  bool   `json:"supports_responses"`
-		BaseURL            string `json:"base_url"`
-		UpstreamKey        string `json:"upstream_key"`
-		TimeoutFirstByteMs int    `json:"timeout_first_byte_ms"`
-		TimeoutIdleMs      int    `json:"timeout_idle_ms"`
-		TimeoutTotalMs     int    `json:"timeout_total_ms"`
-		Status             string `json:"status"`
+		Name               string   `json:"name"`
+		ProtocolFamily     string   `json:"protocol_family"`
+		SupportsResponses  bool     `json:"supports_responses"`
+		SupportedEndpoints []string `json:"supported_endpoints"`
+		BaseURL            string   `json:"base_url"`
+		UpstreamKey        string   `json:"upstream_key"`
+		TimeoutFirstByteS  int      `json:"timeout_first_byte_s"`
+		TimeoutIdleS       int      `json:"timeout_idle_s"`
+		TimeoutTotalS      int      `json:"timeout_total_s"`
+		Status             string   `json:"status"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" || req.BaseURL == "" {
 		writeErr(w, 400, "name and base_url are required")
@@ -501,19 +640,50 @@ func decodeProvider(w http.ResponseWriter, r *http.Request) (store.ProviderInput
 		writeErr(w, 400, "protocol_family must be openai or anthropic")
 		return store.ProviderInput{}, false
 	}
-	if req.TimeoutFirstByteMs == 0 {
-		req.TimeoutFirstByteMs = 30000
+	if len(req.SupportedEndpoints) == 0 {
+		if req.ProtocolFamily == "anthropic" {
+			req.SupportedEndpoints = []string{"messages"}
+		} else if req.SupportsResponses {
+			req.SupportedEndpoints = []string{"chat", "responses"}
+		} else {
+			req.SupportedEndpoints = []string{"chat"}
+		}
 	}
-	if req.TimeoutIdleMs == 0 {
-		req.TimeoutIdleMs = 60000
+	for _, ep := range req.SupportedEndpoints {
+		if ep != "chat" && ep != "responses" && ep != "messages" {
+			writeErr(w, 400, "unknown endpoint "+ep)
+			return store.ProviderInput{}, false
+		}
 	}
-	if req.TimeoutTotalMs == 0 {
-		req.TimeoutTotalMs = 300000
+	req.SupportsResponses = false
+	for _, ep := range req.SupportedEndpoints {
+		if ep == "responses" {
+			req.SupportsResponses = true
+		}
+	}
+	secs := []struct {
+		name string
+		n    *int
+		def  int
+	}{
+		{"timeout_first_byte_s", &req.TimeoutFirstByteS, 30},
+		{"timeout_idle_s", &req.TimeoutIdleS, 60},
+		{"timeout_total_s", &req.TimeoutTotalS, 300},
+	}
+	for _, s := range secs {
+		if *s.n == 0 {
+			*s.n = s.def
+		}
+		if *s.n <= 0 || *s.n > 600 {
+			writeErr(w, 400, s.name+" must be between 1 and 600 seconds")
+			return store.ProviderInput{}, false
+		}
 	}
 	return store.ProviderInput{
 		Name: req.Name, ProtocolFamily: req.ProtocolFamily, SupportsResponses: req.SupportsResponses,
-		BaseURL: req.BaseURL, UpstreamKey: req.UpstreamKey,
-		TimeoutFirstByteMs: req.TimeoutFirstByteMs, TimeoutIdleMs: req.TimeoutIdleMs, TimeoutTotalMs: req.TimeoutTotalMs,
+		SupportedEndpoints: req.SupportedEndpoints,
+		BaseURL:            req.BaseURL, UpstreamKey: req.UpstreamKey,
+		TimeoutFirstByteMs: req.TimeoutFirstByteS * 1000, TimeoutIdleMs: req.TimeoutIdleS * 1000, TimeoutTotalMs: req.TimeoutTotalS * 1000,
 		Status: req.Status,
 	}, true
 }
@@ -560,11 +730,86 @@ func writeStoreErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusConflict, "provider is still referenced by a model route")
 		return
 	}
+	if errors.Is(err, store.ErrOverlap) {
+		writeErr(w, http.StatusConflict, "价格区间与已有版本重叠")
+		return
+	}
 	writeErr(w, http.StatusBadRequest, err.Error())
 }
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
+	code := "bad_request"
+	switch status {
+	case http.StatusUnauthorized:
+		code = "unauthorized"
+	case http.StatusForbidden:
+		code = "forbidden"
+	case http.StatusNotFound:
+		code = "not_found"
+	case http.StatusConflict:
+		code = "conflict"
+	case http.StatusInternalServerError:
+		code = "internal"
+	}
+	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": msg}})
+}
+
+func writeData(w http.ResponseWriter, status int, v any) {
+	writeJSON(w, status, map[string]any{"data": v})
+}
+
+func paged(items any, page, size int, total int64) map[string]any {
+	return map[string]any{"items": items, "page": page, "page_size": size, "total": total}
+}
+
+func (a *API) audit(r *http.Request, action, objectType, objectID, result string, before, after any, opErr error) {
+	user := "unknown"
+	if v, ok := r.Context().Value(userKey).(string); ok && v != "" {
+		user = v
+	}
+	a.auditUser(r, user, action, objectType, objectID, result, before, after, opErr)
+}
+
+func (a *API) auditUser(r *http.Request, user, action, objectType, objectID, result string, before, after any, opErr error) {
+	msg := ""
+	if opErr != nil {
+		msg = opErr.Error()
+		if result == "" {
+			result = "error"
+		}
+	}
+	if result == "" {
+		result = "ok"
+	}
+	err := a.store.InsertAudit(r.Context(), store.AuditLog{
+		AdminUsername: user,
+		Action:        action,
+		ObjectType:    objectType,
+		ObjectID:      objectID,
+		BeforeSummary: jsonRaw(before),
+		AfterSummary:  jsonRaw(after),
+		Result:        result,
+		ErrorMessage:  msg,
+	})
+	if err != nil {
+		slog.Error("audit write failed", "err", err, "action", action, "object_type", objectType, "object_id", objectID)
+	}
+}
+
+func jsonRaw(v any) []byte {
+	if v == nil {
+		return nil
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func publicToken(k store.Token) store.Token {
+	k.Plaintext = ""
+	return k
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

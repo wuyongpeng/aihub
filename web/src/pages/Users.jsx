@@ -5,7 +5,7 @@ import { money, num, when } from "../format";
 
 export default function Users() {
   const [projects, setProjects] = useState([]);
-  const [projectID, setAppID] = useState();
+  const [projectID, setProjectID] = useState();
   const [q, setQ] = useState("");
   const [users, setUsers] = useState([]);
   const [err, setErr] = useState("");
@@ -18,7 +18,9 @@ export default function Users() {
     api("/projects").then((d) => {
       const items = d.items || [];
       setProjects(items);
-      if (items[0]) setAppID(items[0].id);
+      const q = Number(new URLSearchParams(window.location.search).get("project_id"));
+      if (q) setProjectID(q);
+      else if (items[0]) setProjectID(items[0].id);
     }).catch((e) => setErr(e.message));
   }, []);
 
@@ -34,18 +36,18 @@ export default function Users() {
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>用户与会话</h1>
-          <p>终端用户按项目隔离。点用户看会话，点会话看这次对话里的全部调用。</p>
+          <h1>用户</h1>
+          <p>这里只列出终端用户。同一个外部 ID 在不同项目里是各自独立的记录。没有带 X-End-User-Id 的请求不会创建用户。</p>
         </div>
       </div>
       {err ? <Alert type="error" showIcon message={err} style={{ marginBottom: 12 }} /> : null}
-      <Space className="filters">
+      <Space className="toolbar">
         <Select
           style={{ width: 180 }}
           value={projectID}
           placeholder="选择项目"
           options={projects.map((a) => ({ value: a.id, label: a.name }))}
-          onChange={setAppID}
+          onChange={setProjectID}
         />
         <Input.Search
           allowClear
@@ -55,23 +57,28 @@ export default function Users() {
         />
       </Space>
       <Table
+        className="compact-table"
+        size="small"
         rowKey="id"
         dataSource={users}
         pagination={{ pageSize: 10 }}
         columns={[
+          { title: "项目", dataIndex: "project_name", width: 120 },
           { title: "用户", dataIndex: "external_user_id", render: (v, row) => <a onClick={async () => {
             setUser(row);
             const d = await api(`/end-users/${row.id}/sessions`);
             setSessions(d.items || []);
           }}>{v}</a> },
           { title: "调用", dataIndex: "requests", render: num },
+          { title: "会话", dataIndex: "session_count", render: num },
           { title: "Token", dataIndex: "total_tokens", render: num },
           { title: "费用", dataIndex: "cost", render: money },
-          { title: "创建", dataIndex: "created_at", render: when },
+          { title: "首次调用", dataIndex: "first_seen_at", render: when },
+          { title: "最近调用", dataIndex: "last_seen_at", render: when },
         ]}
       />
 
-      <Drawer title={user?.external_user_id} width={640} open={!!user} onClose={() => setUser(null)}>
+      <Drawer title={user?.external_user_id} width={720} open={!!user} onClose={() => setUser(null)}>
         <Table
           size="small"
           rowKey="id"

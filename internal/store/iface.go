@@ -14,6 +14,7 @@ type GatewayStore interface {
 	UpsertEndUser(ctx context.Context, projectID int64, externalID string) (int64, error)
 	UpsertSession(ctx context.Context, projectID int64, endUserID *int64, externalSessionID string) error
 	ResolveModel(ctx context.Context, alias string) (*ResolvedModel, error)
+	EffectiveRouting(ctx context.Context, projectID int64) (RoutingDecision, error)
 	ListModels(ctx context.Context) ([]PublicModel, error)
 	CurrentPrice(ctx context.Context, modelID int64, at time.Time) (Price, bool, error)
 	Limits(ctx context.Context, projectID int64) (Limits, error)

@@ -25,6 +25,7 @@ type Config struct {
 
 type Server struct {
 	Addr              string        `yaml:"addr"`
+	PublicBaseURL     string        `yaml:"public_base_url"`
 	ShutdownTimeout   time.Duration `yaml:"shutdown_timeout"`
 	ReadHeaderTimeout time.Duration `yaml:"read_header_timeout"`
 	MaxBodyBytes      int64         `yaml:"max_body_bytes"`
@@ -142,6 +143,9 @@ func Load(path string) (Config, error) {
 func applyEnv(cfg *Config) {
 	if v := os.Getenv("AIGW_HTTP_ADDR"); v != "" {
 		cfg.Server.Addr = v
+	}
+	if v := os.Getenv("AIGW_PUBLIC_BASE_URL"); v != "" {
+		cfg.Server.PublicBaseURL = v
 	}
 	if v := os.Getenv("AIGW_DATABASE_DSN"); v != "" {
 		cfg.Database.DSN = v

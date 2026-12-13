@@ -1,0 +1,42 @@
+package admin
+
+import (
+	"net/http"
+	"testing"
+)
+
+func TestRoleAllows(t *testing.T) {
+	if !roleAllows("admin", http.MethodPost, "/admin/api/projects") {
+		t.Fatal("admin")
+	}
+	if roleAllows("user", http.MethodGet, "/admin/api/providers") {
+		t.Fatal("user providers")
+	}
+	if roleAllows("user", http.MethodPost, "/admin/api/projects") {
+		t.Fatal("user create project")
+	}
+	if !roleAllows("user", http.MethodGet, "/admin/api/overview") {
+		t.Fatal("overview")
+	}
+	if !roleAllows("user", http.MethodGet, "/admin/api/tokens") {
+		t.Fatal("tokens")
+	}
+	if !roleAllows("user", http.MethodPost, "/admin/api/projects/1/tokens") {
+		t.Fatal("create token")
+	}
+	if !roleAllows("user", http.MethodGet, "/admin/api/usage-records/3") {
+		t.Fatal("usage")
+	}
+	if !roleAllows("user", http.MethodGet, "/admin/api/routing-policies") {
+		t.Fatal("routing list")
+	}
+	if !roleAllows("user", http.MethodPut, "/admin/api/routing-policies/self") {
+		t.Fatal("routing self")
+	}
+	if roleAllows("user", http.MethodPut, "/admin/api/routing-policies/global") {
+		t.Fatal("user global")
+	}
+	if roleAllows("user", http.MethodPut, "/admin/api/routing-policies/projects/1") {
+		t.Fatal("user project")
+	}
+}

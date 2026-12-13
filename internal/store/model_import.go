@@ -1,0 +1,250 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+type UpstreamModel struct {
+	UpstreamModel string   `json:"upstream_model"`
+	PublicID      string   `json:"public_id"`
+	Vendor        string   `json:"vendor"`
+	ModelName     string   `json:"model_name"`
+	Exists        bool     `json:"exists"`
+	InputCost     *float64 `json:"input_cost,omitempty"`
+	OutputCost    *float64 `json:"output_cost,omitempty"`
+}
+
+type ModelSnapshot struct {
+	ProviderID int64           `json:"provider_id"`
+	Slug       string          `json:"slug"`
+	FetchedAt  string          `json:"fetched_at"`
+	OK         bool            `json:"ok"`
+	Error      string          `json:"error"`
+	Items      []UpstreamModel `json:"items"`
+}
+
+type ImportItem struct {
+	UpstreamModel string   `json:"upstream_model"`
+	Vendor        string   `json:"vendor"`
+	DisplayName   string   `json:"display_name"`
+	InputCost     *float64 `json:"input_cost"`
+	OutputCost    *float64 `json:"output_cost"`
+}
+
+type ImportResult struct {
+	UpstreamModel string `json:"upstream_model"`
+	PublicID      string `json:"public_id"`
+	Status        string `json:"status"`
+	Message       string `json:"message,omitempty"`
+	ID            int64  `json:"id,omitempty"`
+}
+
+func (s *PG) ProviderUpstream(ctx context.Context, id int64) (slug, family, base, key, status string, err error) {
+	var enc []byte
+	err = s.pool.QueryRow(ctx, `
+		SELECT slug, protocol_family, base_url, upstream_key_enc, status FROM providers WHERE id=$1
+	`, id).Scan(&slug, &family, &base, &enc, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", "", "", "", ErrNotFound
+	}
+	if err != nil {
+		return "", "", "", "", "", err
+	}
+	if s.box != nil && len(enc) > 0 {
+		key, err = s.box.Open(enc)
+	}
+	return slug, family, base, key, status, err
+}
+
+func (s *PG) SaveModelSnapshot(ctx context.Context, providerID int64, ok bool, reason string, items []UpstreamModel) error {
+	if items == nil {
+		items = []UpstreamModel{}
+	}
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO provider_model_snapshots (provider_id, ok, error, items)
+		VALUES ($1,$2,$3,$4)
+	`, providerID, ok, reason, raw)
+	return err
+}
+
+func (s *PG) MarkExisting(ctx context.Context, providerID int64, items []UpstreamModel) error {
+	for i := range items {
+		var n int
+		err := s.pool.QueryRow(ctx, `
+			SELECT COUNT(*) FROM models
+			WHERE public_id=$1 OR (provider_id=$2 AND upstream_model=$3)
+		`, items[i].PublicID, providerID, items[i].UpstreamModel).Scan(&n)
+		if err != nil {
+			return err
+		}
+		items[i].Exists = n > 0
+	}
+	return nil
+}
+
+func (s *PG) ImportModels(ctx context.Context, providerID int64, protocols []string, items []ImportItem) ([]ImportResult, error) {
+	slug, _, _, _, status, err := s.ProviderUpstream(ctx, providerID)
+	if err != nil {
+		return nil, err
+	}
+	if status != "active" {
+		return nil, fmt.Errorf("供应商未启用")
+	}
+	if len(protocols) == 0 {
+		protocols = []string{"chat"}
+	}
+	out := make([]ImportResult, 0, len(items))
+	for _, item := range items {
+		upstream := strings.TrimSpace(item.UpstreamModel)
+		res := ImportResult{UpstreamModel: upstream}
+		if upstream == "" {
+			res.Status = "error"
+			res.Message = "上游模型名为空"
+			out = append(out, res)
+			continue
+		}
+		publicID := PublicID(slug, upstream)
+		res.PublicID = publicID
+		vendor, modelName := SplitUpstream(upstream)
+		if item.Vendor != "" {
+			vendor = item.Vendor
+		}
+		display := item.DisplayName
+		if display == "" {
+			display = publicID
+		}
+		var existing int64
+		err := s.pool.QueryRow(ctx, `
+			SELECT id FROM models WHERE public_id=$1 OR (provider_id=$2 AND upstream_model=$3)
+		`, publicID, providerID, upstream).Scan(&existing)
+		if err == nil {
+			res.Status = "exists"
+			res.Message = "已存在"
+			res.ID = existing
+			out = append(out, res)
+			continue
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			res.Status = "error"
+			res.Message = err.Error()
+			out = append(out, res)
+			continue
+		}
+		id, err := s.insertImported(ctx, providerID, publicID, upstream, vendor, modelName, display, protocols)
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				res.Status = "exists"
+				res.Message = "已存在"
+				out = append(out, res)
+				continue
+			}
+			res.Status = "error"
+			res.Message = err.Error()
+			out = append(out, res)
+			continue
+		}
+		if item.InputCost != nil || item.OutputCost != nil {
+			_ = s.SaveUpstreamCost(ctx, id, item.InputCost, item.OutputCost, "upstream")
+		}
+		res.Status = "created"
+		res.ID = id
+		out = append(out, res)
+	}
+	return out, nil
+}
+
+func (s *PG) insertImported(ctx context.Context, providerID int64, publicID, upstream, vendor, modelName, display string, protocols []string) (int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	var id int64
+	err = tx.QueryRow(ctx, `
+		INSERT INTO models (alias, public_id, provider_id, upstream_model, vendor, model_name, display_name, client_protocols, status)
+		VALUES ($1,$1,$2,$3,$4,$5,$6,$7,'disabled')
+		RETURNING id
+	`, publicID, providerID, upstream, vendor, modelName, display, protocols).Scan(&id)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO model_routes (model_id, provider_id, upstream_model, priority, status)
+		VALUES ($1,$2,$3,10,'active')
+	`, id, providerID, upstream); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+func (s *PG) SaveUpstreamCost(ctx context.Context, modelID int64, input, output *float64, source string) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO model_upstream_costs (model_id, input_cost, output_cost, source, updated_at)
+		VALUES ($1,$2,$3,$4,now())
+		ON CONFLICT (model_id) DO UPDATE SET
+			input_cost = EXCLUDED.input_cost,
+			output_cost = EXCLUDED.output_cost,
+			source = EXCLUDED.source,
+			updated_at = now()
+	`, modelID, input, output, source)
+	return err
+}
+
+func bindModelIdentity(ctx context.Context, tx pgx.Tx, id int64, in ModelInput) error {
+	display := in.DisplayName
+	if display == "" {
+		display = in.Alias
+	}
+	if len(in.Routes) != 1 {
+		_, err := tx.Exec(ctx, `
+			UPDATE models SET public_id = COALESCE(NULLIF(public_id, ''), alias),
+			                  display_name = CASE WHEN display_name = '' THEN $2 ELSE display_name END,
+			                  model_name = CASE WHEN model_name = '' THEN alias ELSE model_name END
+			WHERE id=$1
+		`, id, display)
+		if err != nil {
+			return err
+		}
+		if len(in.Routes) > 1 {
+			_, err = tx.Exec(ctx, `
+				INSERT INTO model_migration_diffs (model_id, alias, reason, routes)
+				SELECT $1, $2, '模型挂了多条路由，未自动拆分', '[]'::jsonb
+				WHERE NOT EXISTS (SELECT 1 FROM model_migration_diffs WHERE model_id=$1)
+			`, id, in.Alias)
+		}
+		return err
+	}
+	route := in.Routes[0]
+	var slug string
+	if err := tx.QueryRow(ctx, `SELECT slug FROM providers WHERE id=$1`, route.ProviderID).Scan(&slug); err != nil {
+		return err
+	}
+	vendor, modelName := SplitUpstream(route.UpstreamModel)
+	publicID := PublicID(slug, route.UpstreamModel)
+	_, err := tx.Exec(ctx, `
+		UPDATE models SET public_id=$2, provider_id=$3, upstream_model=$4, vendor=$5, model_name=$6, display_name=$7
+		WHERE id=$1
+	`, id, publicID, route.ProviderID, route.UpstreamModel, vendor, modelName, display)
+	return err
+}
+
+func (s *PG) HasSellingPrice(ctx context.Context, modelID int64) (bool, error) {
+	_, ok, err := s.CurrentPrice(ctx, modelID, time.Now())
+	return ok, err
+}

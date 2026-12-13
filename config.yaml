@@ -1,6 +1,7 @@
 # 本地演示配置。生产环境请用环境变量覆盖密钥、数据库和 Redis。
 server:
   addr: ":8080"
+  public_base_url: "http://127.0.0.1:8080"
   shutdown_timeout: 30s
   read_header_timeout: 10s
   max_body_bytes: 8388608

@@ -11,6 +11,8 @@ type Record struct {
 	EndUserID            *int64
 	SessionID            string
 	ModelAlias           string
+	PublicID             string
+	RequestedModel       string
 	Provider             string
 	UpstreamModel        string
 	UpstreamRequestID    string
@@ -33,6 +35,18 @@ type Record struct {
 	InputPrice           *float64
 	OutputPrice          *float64
 	Cost                 *float64
+	CachedInputTokens    *int64
+	CacheWriteTokens     *int64
+	ReasoningTokens      *int64
+	CachedInputCost      *float64
+	CacheWriteCost       *float64
+	ReasoningCost        *float64
+	TokenID              *int64
+	ModelID              *int64
+	ProviderID           *int64
+	PriceVersionID       *int64
+	UsageRaw             []byte
+	SortStrategy         string
 	TenantID             string
 	CreatedAt            time.Time
 }

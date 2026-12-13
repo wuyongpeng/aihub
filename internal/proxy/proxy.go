@@ -92,6 +92,7 @@ type Output struct {
 	FinishReason       string
 	ClientDisconnected bool
 	Stream             bool
+	UsageRaw           []byte
 }
 
 type Plan struct {

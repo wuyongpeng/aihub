@@ -324,6 +324,81 @@ func seed(base string, rpm, conc int) *store.Mem {
 	return mem
 }
 
+func TestExpiredTokenAndAllowlistUseInvalidKeyShape(t *testing.T) {
+	mem := seed("http://127.0.0.1:1", 100, 2)
+	past := time.Now().Add(-time.Minute)
+	mem.SetTokenPolicy(&past, "all", nil)
+	ts := serveMem(t, mem)
+	res := post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"model":"eva-chat","messages":[]}`, nil)
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 401 || !strings.Contains(string(body), "invalid_api_key") || strings.Contains(string(body), "eva-chat") {
+		t.Fatalf("expired: %d %s", res.StatusCode, body)
+	}
+
+	mem = seed("http://127.0.0.1:1", 100, 2)
+	mem.SetTokenPolicy(nil, "allowlist", nil)
+	ts = serveMem(t, mem)
+	res = post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"model":"eva-chat","messages":[]}`, nil)
+	defer res.Body.Close()
+	body, _ = io.ReadAll(res.Body)
+	if res.StatusCode != 401 || !strings.Contains(string(body), "invalid_api_key") || strings.Contains(string(body), "not found") {
+		t.Fatalf("allowlist: %d %s", res.StatusCode, body)
+	}
+}
+
+func TestMissingModelUsesDefaultAndWrongModelDoesNotFallback(t *testing.T) {
+	hit := 0
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit++
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+	}))
+	t.Cleanup(up.Close)
+	mem := seed(up.URL, 100, 5)
+	mem.SetRouting(1, store.RoutingDecision{SortStrategy: "throughput", ModelAlias: "eva-chat", ModelStatus: "active"})
+	sk := &sink{}
+	gw := New(mem, nil, nil, sk, pinger{}, nil, time.Hour, 0, 1<<20, false)
+	r := chi.NewRouter()
+	gw.Routes(r)
+	ts := httptest.NewServer(r)
+	t.Cleanup(ts.Close)
+
+	res := post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"messages":[{"role":"user","content":"hi"}]}`, nil)
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || hit != 1 {
+		t.Fatalf("default %d hit %d %s", res.StatusCode, hit, body)
+	}
+	if sk.last().SortStrategy != "price" || sk.last().ModelAlias != "eva-chat" {
+		t.Fatalf("%+v", sk.last())
+	}
+
+	res = post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"model":"missing-model"}`, nil)
+	body, _ = io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 404 || !strings.Contains(string(body), "model_not_found") || hit != 1 {
+		t.Fatalf("fallback %d hit %d %s", res.StatusCode, hit, body)
+	}
+
+	mem.SetRouting(1, store.RoutingDecision{ModelAlias: "eva-chat", ModelStatus: "disabled"})
+	res = post(t, ts.URL+"/v1/chat/completions", "sk-test", `{}`, nil)
+	body, _ = io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 404 || !strings.Contains(string(body), "model_not_found") || hit != 1 {
+		t.Fatalf("disabled %d hit %d %s", res.StatusCode, hit, body)
+	}
+}
+
+func serveMem(t *testing.T, mem *store.Mem) *httptest.Server {
+	t.Helper()
+	gw := New(mem, nil, nil, &sink{}, pinger{}, nil, time.Hour, 0, 1<<20, false)
+	r := chi.NewRouter()
+	gw.Routes(r)
+	ts := httptest.NewServer(r)
+	t.Cleanup(ts.Close)
+	return ts
+}
+
 func post(t *testing.T, url, key, body string, hdr map[string]string) *http.Response {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))

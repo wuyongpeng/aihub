@@ -9,24 +9,48 @@ import (
 	"aihub/internal/cryptox"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func (s *PG) AdminByUsername(ctx context.Context, username string) (int64, string, error) {
+func (s *PG) AdminByUsername(ctx context.Context, username string) (int64, string, string, error) {
 	var id int64
-	var hash string
-	err := s.pool.QueryRow(ctx, `SELECT id, password_hash FROM admin_users WHERE username=$1`, username).Scan(&id, &hash)
+	var hash, role string
+	err := s.pool.QueryRow(ctx, `SELECT id, password_hash, COALESCE(role, 'admin') FROM admin_users WHERE username=$1`, username).Scan(&id, &hash, &role)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, "", ErrNotFound
+		return 0, "", "", ErrNotFound
 	}
-	return id, hash, err
+	if role != "user" {
+		role = "admin"
+	}
+	return id, hash, role, err
 }
 
 func (s *PG) CreateAdmin(ctx context.Context, username, hash string) error {
+	role := "admin"
+	if username == "user" {
+		role = "user"
+	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO admin_users (username, password_hash) VALUES ($1, $2)
+		INSERT INTO admin_users (username, password_hash, role) VALUES ($1, $2, $3)
 		ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash
-	`, username, hash)
+	`, username, hash, role)
 	return err
+}
+
+func (s *PG) RegisterUser(ctx context.Context, username, hash string) (int64, error) {
+	var id int64
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO admin_users (username, password_hash, role) VALUES ($1, $2, 'user')
+		RETURNING id
+	`, username, hash).Scan(&id)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return 0, ErrConflict
+		}
+		return 0, err
+	}
+	return id, nil
 }
 
 func (s *PG) Overview(ctx context.Context, from, to time.Time, label string) (Overview, error) {
@@ -115,7 +139,10 @@ func (s *PG) Overview(ctx context.Context, from, to time.Time, label string) (Ov
 		}
 		out.ByError = append(out.ByError, b)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return Overview{}, err
+	}
+	return s.finishOverview(ctx, out, from, to, label)
 }
 
 func (s *PG) buckets(ctx context.Context, q string, from, to time.Time) ([]Bucket, error) {
@@ -159,10 +186,16 @@ func (s *PG) ListProjects(ctx context.Context) ([]Project, error) {
 		}
 		out = append(out, a)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if out == nil {
 		out = []Project{}
 	}
-	return out, rows.Err()
+	if err := s.attachProjectStats(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func scanProject(row pgx.Row) (Project, error) {
@@ -225,36 +258,11 @@ func (s *PG) AppStats(ctx context.Context, id int64, from, to time.Time) (Summar
 }
 
 func (s *PG) ListTokens(ctx context.Context, projectID int64) ([]Token, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, project_id, key_prefix, name, status, created_at, revoked_at
-		FROM tokens WHERE project_id=$1 ORDER BY id DESC
-	`, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Token
-	for rows.Next() {
-		var k Token
-		if err := rows.Scan(&k.ID, &k.ProjectID, &k.Prefix, &k.Name, &k.Status, &k.CreatedAt, &k.RevokedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, k)
-	}
-	if out == nil {
-		out = []Token{}
-	}
-	return out, rows.Err()
+	return s.ListTokensFiltered(ctx, &projectID, "")
 }
 
 func (s *PG) InsertToken(ctx context.Context, projectID int64, name, prefix, hash string) (Token, error) {
-	var k Token
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO tokens (project_id, key_hash, key_prefix, name)
-		VALUES ($1,$2,$3,$4)
-		RETURNING id, project_id, key_prefix, name, status, created_at, revoked_at
-	`, projectID, hash, prefix, name).Scan(&k.ID, &k.ProjectID, &k.Prefix, &k.Name, &k.Status, &k.CreatedAt, &k.RevokedAt)
-	return k, err
+	return s.InsertTokenFull(ctx, projectID, name, prefix, hash, "all", nil, nil)
 }
 
 func (s *PG) RevokeToken(ctx context.Context, id int64) error {
@@ -272,14 +280,17 @@ func (s *PG) RevokeToken(ctx context.Context, id int64) error {
 
 func (s *PG) ListEndUsers(ctx context.Context, projectID int64, q string) ([]EndUserRow, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT e.id, e.project_id, e.external_user_id, e.created_at,
+		SELECT e.id, e.project_id, COALESCE(p.name,''), e.external_user_id, e.created_at,
 		       COUNT(u.id),
 		       COALESCE(SUM(u.input_tokens),0)::bigint, COALESCE(SUM(u.output_tokens),0)::bigint, COALESCE(SUM(u.total_tokens),0)::bigint,
-		       COALESCE(SUM(u.cost),0)::float8
+		       COALESCE(SUM(u.cost),0)::float8,
+		       MIN(u.created_at), MAX(u.created_at),
+		       (SELECT COUNT(*) FROM sessions s WHERE s.end_user_id = e.id)
 		FROM end_users e
+		JOIN projects p ON p.id = e.project_id
 		LEFT JOIN usage_records u ON u.end_user_id = e.id
 		WHERE e.project_id=$1 AND ($2='' OR e.external_user_id ILIKE '%' || $2 || '%')
-		GROUP BY e.id
+		GROUP BY e.id, p.name
 		ORDER BY COUNT(u.id) DESC, e.id
 		LIMIT 200
 	`, projectID, q)
@@ -290,7 +301,7 @@ func (s *PG) ListEndUsers(ctx context.Context, projectID int64, q string) ([]End
 	var out []EndUserRow
 	for rows.Next() {
 		var e EndUserRow
-		if err := rows.Scan(&e.ID, &e.ProjectID, &e.ExternalUserID, &e.CreatedAt, &e.Requests, &e.InputTokens, &e.OutputTokens, &e.TotalTokens, &e.Cost); err != nil {
+		if err := rows.Scan(&e.ID, &e.ProjectID, &e.ProjectName, &e.ExternalUserID, &e.CreatedAt, &e.Requests, &e.InputTokens, &e.OutputTokens, &e.TotalTokens, &e.Cost, &e.FirstSeenAt, &e.LastSeenAt, &e.SessionCount); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -344,7 +355,7 @@ func (s *PG) GetSession(ctx context.Context, id int64) (SessionRow, error) {
 
 func (s *PG) ListProviders(ctx context.Context) ([]Provider, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, protocol_family, supports_responses, base_url, upstream_key_enc,
+		SELECT id, name, slug, protocol_family, supports_responses, supported_endpoints, base_url, upstream_key_enc,
 		       timeout_first_byte_ms, timeout_idle_ms, timeout_total_ms, status
 		FROM providers ORDER BY id
 	`)
@@ -363,13 +374,32 @@ func (s *PG) ListProviders(ctx context.Context) ([]Provider, error) {
 	if out == nil {
 		out = []Provider{}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	counts := map[int64]int64{}
+	crows, err := s.pool.Query(ctx, `SELECT provider_id, COUNT(DISTINCT model_id) FROM model_routes GROUP BY provider_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer crows.Close()
+	for crows.Next() {
+		var id, n int64
+		if err := crows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		counts[id] = n
+	}
+	for i := range out {
+		out[i].ModelCount = counts[out[i].ID]
+	}
+	return out, crows.Err()
 }
 
 func scanProvider(box *cryptox.Box, row pgx.Row) (Provider, error) {
 	var p Provider
 	var enc []byte
-	err := row.Scan(&p.ID, &p.Name, &p.ProtocolFamily, &p.SupportsResponses, &p.BaseURL, &enc, &p.TimeoutFirstByteMs, &p.TimeoutIdleMs, &p.TimeoutTotalMs, &p.Status)
+	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.ProtocolFamily, &p.SupportsResponses, &p.SupportedEndpoints, &p.BaseURL, &enc, &p.TimeoutFirstByteMs, &p.TimeoutIdleMs, &p.TimeoutTotalMs, &p.Status)
 	if err != nil {
 		return Provider{}, err
 	}
@@ -378,6 +408,12 @@ func scanProvider(box *cryptox.Box, row pgx.Row) (Provider, error) {
 		plain, _ = box.Open(enc)
 	}
 	p.UpstreamKeyMasked = cryptox.Mask(plain)
+	p.TimeoutFirstByteS = p.TimeoutFirstByteMs / 1000
+	p.TimeoutIdleS = p.TimeoutIdleMs / 1000
+	p.TimeoutTotalS = p.TimeoutTotalMs / 1000
+	if p.SupportedEndpoints == nil {
+		p.SupportedEndpoints = []string{}
+	}
 	return p, nil
 }
 
@@ -393,12 +429,12 @@ func (s *PG) CreateProvider(ctx context.Context, in ProviderInput) (Provider, er
 		in.Status = "active"
 	}
 	p, err := scanProvider(s.box, s.pool.QueryRow(ctx, `
-		INSERT INTO providers (name, protocol_family, supports_responses, base_url, upstream_key_enc,
+		INSERT INTO providers (name, slug, protocol_family, supports_responses, supported_endpoints, base_url, upstream_key_enc,
 			timeout_first_byte_ms, timeout_idle_ms, timeout_total_ms, status)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-		RETURNING id, name, protocol_family, supports_responses, base_url, upstream_key_enc,
+		VALUES ($1,$11,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		RETURNING id, name, slug, protocol_family, supports_responses, supported_endpoints, base_url, upstream_key_enc,
 		          timeout_first_byte_ms, timeout_idle_ms, timeout_total_ms, status
-	`, in.Name, in.ProtocolFamily, in.SupportsResponses, in.BaseURL, enc, in.TimeoutFirstByteMs, in.TimeoutIdleMs, in.TimeoutTotalMs, in.Status))
+	`, in.Name, in.ProtocolFamily, in.SupportsResponses, in.SupportedEndpoints, in.BaseURL, enc, in.TimeoutFirstByteMs, in.TimeoutIdleMs, in.TimeoutTotalMs, in.Status, ProviderSlug(in.Name)))
 	return p, err
 }
 
@@ -422,12 +458,12 @@ func (s *PG) UpdateProvider(ctx context.Context, id int64, in ProviderInput) (Pr
 	}
 	p, err := scanProvider(s.box, s.pool.QueryRow(ctx, `
 		UPDATE providers
-		SET name=$2, protocol_family=$3, supports_responses=$4, base_url=$5, upstream_key_enc=$6,
-		    timeout_first_byte_ms=$7, timeout_idle_ms=$8, timeout_total_ms=$9, status=$10, updated_at=now()
+		SET name=$2, protocol_family=$3, supports_responses=$4, supported_endpoints=$5, base_url=$6, upstream_key_enc=$7,
+		    timeout_first_byte_ms=$8, timeout_idle_ms=$9, timeout_total_ms=$10, status=$11, updated_at=now()
 		WHERE id=$1
-		RETURNING id, name, protocol_family, supports_responses, base_url, upstream_key_enc,
+		RETURNING id, name, slug, protocol_family, supports_responses, supported_endpoints, base_url, upstream_key_enc,
 		          timeout_first_byte_ms, timeout_idle_ms, timeout_total_ms, status
-	`, id, in.Name, in.ProtocolFamily, in.SupportsResponses, in.BaseURL, enc, in.TimeoutFirstByteMs, in.TimeoutIdleMs, in.TimeoutTotalMs, in.Status))
+	`, id, in.Name, in.ProtocolFamily, in.SupportsResponses, in.SupportedEndpoints, in.BaseURL, enc, in.TimeoutFirstByteMs, in.TimeoutIdleMs, in.TimeoutTotalMs, in.Status))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Provider{}, ErrNotFound
 	}
@@ -453,7 +489,16 @@ func (s *PG) DeleteProvider(ctx context.Context, id int64) error {
 }
 
 func (s *PG) ListAdminModels(ctx context.Context) ([]Model, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, alias, client_protocols, status FROM models ORDER BY id`)
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.id, m.alias, COALESCE(m.public_id, m.alias), m.provider_id, COALESCE(p.slug, ''),
+		       COALESCE(m.upstream_model, ''), COALESCE(m.vendor, ''), COALESCE(m.model_name, ''),
+		       COALESCE(NULLIF(m.display_name, ''), m.alias), m.client_protocols, m.status,
+		       c.input_cost, c.output_cost,
+		       EXISTS (SELECT 1 FROM model_migration_diffs d WHERE d.model_id = m.id)
+		FROM models m
+		LEFT JOIN providers p ON p.id = m.provider_id
+		LEFT JOIN model_upstream_costs c ON c.model_id = m.id
+		ORDER BY m.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -461,7 +506,7 @@ func (s *PG) ListAdminModels(ctx context.Context) ([]Model, error) {
 	var out []Model
 	for rows.Next() {
 		var m Model
-		if err := rows.Scan(&m.ID, &m.Alias, &m.ClientProtocols, &m.Status); err != nil {
+		if err := rows.Scan(&m.ID, &m.Alias, &m.PublicID, &m.ProviderID, &m.ProviderSlug, &m.UpstreamModel, &m.Vendor, &m.ModelName, &m.DisplayName, &m.ClientProtocols, &m.Status, &m.InputCost, &m.OutputCost, &m.Unsplit); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -480,6 +525,21 @@ func (s *PG) ListAdminModels(ctx context.Context) ([]Model, error) {
 		}
 		out[i].Routes = routes
 		out[i].Prices = prices
+		out[i].ProviderCount = len(routes)
+		now := time.Now()
+		for _, price := range prices {
+			if price.EffectiveAt.After(now) {
+				continue
+			}
+			if price.EffectiveUntil != nil && !price.EffectiveUntil.After(now) {
+				continue
+			}
+			in := price.InputPrice
+			outp := price.OutputPrice
+			out[i].InputPrice = &in
+			out[i].OutputPrice = &outp
+			break
+		}
 	}
 	if out == nil {
 		out = []Model{}
@@ -518,6 +578,9 @@ func (s *PG) CreateModel(ctx context.Context, in ModelInput) (Model, error) {
 	}
 	defer tx.Rollback(ctx)
 	if in.Status == "" {
+		in.Status = "disabled"
+	}
+	if in.Status == "enabled" {
 		in.Status = "active"
 	}
 	var id int64
@@ -528,6 +591,9 @@ func (s *PG) CreateModel(ctx context.Context, in ModelInput) (Model, error) {
 		return Model{}, err
 	}
 	if err := insertRoutes(ctx, tx, id, in.Routes); err != nil {
+		return Model{}, err
+	}
+	if err := bindModelIdentity(ctx, tx, id, in); err != nil {
 		return Model{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -542,20 +608,32 @@ func (s *PG) UpdateModel(ctx context.Context, id int64, in ModelInput) (Model, e
 		return Model{}, err
 	}
 	defer tx.Rollback(ctx)
+	if in.Status == "enabled" {
+		in.Status = "active"
+	}
+	display := in.DisplayName
+	if display == "" {
+		display = in.Alias
+	}
 	tag, err := tx.Exec(ctx, `
-		UPDATE models SET alias=$2, client_protocols=$3, status=$4, updated_at=now() WHERE id=$1
-	`, id, in.Alias, in.ClientProtocols, in.Status)
+		UPDATE models SET alias=$2, client_protocols=$3, status=$4, display_name=$5, updated_at=now() WHERE id=$1
+	`, id, in.Alias, in.ClientProtocols, in.Status, display)
 	if err != nil {
 		return Model{}, err
 	}
 	if tag.RowsAffected() == 0 {
 		return Model{}, ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM model_routes WHERE model_id=$1`, id); err != nil {
-		return Model{}, err
-	}
-	if err := insertRoutes(ctx, tx, id, in.Routes); err != nil {
-		return Model{}, err
+	if len(in.Routes) > 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM model_routes WHERE model_id=$1`, id); err != nil {
+			return Model{}, err
+		}
+		if err := insertRoutes(ctx, tx, id, in.Routes); err != nil {
+			return Model{}, err
+		}
+		if err := bindModelIdentity(ctx, tx, id, in); err != nil {
+			return Model{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Model{}, err
@@ -591,7 +669,12 @@ func (s *PG) DeleteModel(ctx context.Context, id int64) error {
 
 func (s *PG) getModel(ctx context.Context, id int64) (Model, error) {
 	var m Model
-	err := s.pool.QueryRow(ctx, `SELECT id, alias, client_protocols, status FROM models WHERE id=$1`, id).Scan(&m.ID, &m.Alias, &m.ClientProtocols, &m.Status)
+	err := s.pool.QueryRow(ctx, `
+		SELECT m.id, m.alias, COALESCE(m.public_id, m.alias), m.provider_id, COALESCE(m.upstream_model, ''),
+		       COALESCE(m.vendor, ''), COALESCE(m.model_name, ''), COALESCE(NULLIF(m.display_name, ''), m.alias),
+		       m.client_protocols, m.status
+		FROM models m WHERE m.id=$1
+	`, id).Scan(&m.ID, &m.Alias, &m.PublicID, &m.ProviderID, &m.UpstreamModel, &m.Vendor, &m.ModelName, &m.DisplayName, &m.ClientProtocols, &m.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Model{}, ErrNotFound
 	}
@@ -608,7 +691,9 @@ func (s *PG) getModel(ctx context.Context, id int64) (Model, error) {
 
 func (s *PG) ListPrices(ctx context.Context, modelID int64) ([]ModelPrice, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, input_price, output_price, effective_at FROM model_prices
+		SELECT id, input_price, output_price, cached_input_price, cache_write_price, reasoning_price,
+		       currency, effective_at, effective_until, created_by
+		FROM model_prices
 		WHERE model_id=$1 ORDER BY effective_at DESC
 	`, modelID)
 	if err != nil {
@@ -618,7 +703,7 @@ func (s *PG) ListPrices(ctx context.Context, modelID int64) ([]ModelPrice, error
 	var out []ModelPrice
 	for rows.Next() {
 		var p ModelPrice
-		if err := rows.Scan(&p.ID, &p.InputPrice, &p.OutputPrice, &p.EffectiveAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.InputPrice, &p.OutputPrice, &p.CachedInputPrice, &p.CacheWritePrice, &p.ReasoningPrice, &p.Currency, &p.EffectiveAt, &p.EffectiveUntil, &p.CreatedBy); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -629,16 +714,31 @@ func (s *PG) ListPrices(ctx context.Context, modelID int64) ([]ModelPrice, error
 	return out, rows.Err()
 }
 
-func (s *PG) AddPrice(ctx context.Context, modelID int64, in, outPrice float64, at time.Time) (ModelPrice, error) {
-	if at.IsZero() {
-		at = time.Now()
+func (s *PG) AddPrice(ctx context.Context, modelID int64, in ModelPrice) (ModelPrice, error) {
+	if in.EffectiveAt.IsZero() {
+		in.EffectiveAt = time.Now()
+	}
+	if in.Currency == "" {
+		in.Currency = "USD"
+	}
+	existing, err := s.ListPrices(ctx, modelID)
+	if err != nil {
+		return ModelPrice{}, err
+	}
+	for _, old := range existing {
+		until := old.EffectiveUntil
+		if PeriodsOverlap(in.EffectiveAt, in.EffectiveUntil, old.EffectiveAt, until) {
+			return ModelPrice{}, ErrOverlap
+		}
 	}
 	var p ModelPrice
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO model_prices (model_id, input_price, output_price, effective_at)
-		VALUES ($1,$2,$3,$4)
-		RETURNING id, input_price, output_price, effective_at
-	`, modelID, in, outPrice, at).Scan(&p.ID, &p.InputPrice, &p.OutputPrice, &p.EffectiveAt)
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO model_prices (model_id, input_price, output_price, cached_input_price, cache_write_price, reasoning_price, currency, effective_at, effective_until, created_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		RETURNING id, input_price, output_price, cached_input_price, cache_write_price, reasoning_price, currency, effective_at, effective_until, created_by
+	`, modelID, in.InputPrice, in.OutputPrice, in.CachedInputPrice, in.CacheWritePrice, in.ReasoningPrice, in.Currency, in.EffectiveAt, in.EffectiveUntil, in.CreatedBy).Scan(
+		&p.ID, &p.InputPrice, &p.OutputPrice, &p.CachedInputPrice, &p.CacheWritePrice, &p.ReasoningPrice, &p.Currency, &p.EffectiveAt, &p.EffectiveUntil, &p.CreatedBy,
+	)
 	return p, err
 }
 
@@ -663,7 +763,11 @@ func (s *PG) ListUsage(ctx context.Context, f UsageFilter) ([]UsageRow, int64, e
 		       u.input_tokens, u.output_tokens, u.total_tokens,
 		       u.gateway_ttft_ms, u.upstream_ttft_ms, u.upstream_first_content_ms,
 		       u.total_duration_ms, u.chunk_gap_avg_ms, u.chunk_gap_max_ms,
-		       u.input_price, u.output_price, u.cost, u.tenant_id, u.created_at
+		       u.input_price, u.output_price, u.cost,
+		       u.cached_input_tokens, u.cache_write_tokens, u.reasoning_tokens,
+		       u.cached_input_cost, u.cache_write_cost, u.reasoning_cost,
+		       u.price_version_id, u.token_id, u.model_id, u.provider_id, u.usage_raw, u.sort_strategy,
+		       u.tenant_id, u.created_at, COALESCE(u.public_id, ''), COALESCE(u.requested_model, '')
 		FROM usage_records u
 		LEFT JOIN projects a ON a.id = u.project_id
 		LEFT JOIN end_users e ON e.id = u.end_user_id
@@ -697,7 +801,11 @@ func (s *PG) GetUsage(ctx context.Context, id int64) (UsageRow, error) {
 		       u.input_tokens, u.output_tokens, u.total_tokens,
 		       u.gateway_ttft_ms, u.upstream_ttft_ms, u.upstream_first_content_ms,
 		       u.total_duration_ms, u.chunk_gap_avg_ms, u.chunk_gap_max_ms,
-		       u.input_price, u.output_price, u.cost, u.tenant_id, u.created_at
+		       u.input_price, u.output_price, u.cost,
+		       u.cached_input_tokens, u.cache_write_tokens, u.reasoning_tokens,
+		       u.cached_input_cost, u.cache_write_cost, u.reasoning_cost,
+		       u.price_version_id, u.token_id, u.model_id, u.provider_id, u.usage_raw, u.sort_strategy,
+		       u.tenant_id, u.created_at, COALESCE(u.public_id, ''), COALESCE(u.requested_model, '')
 		FROM usage_records u
 		LEFT JOIN projects a ON a.id = u.project_id
 		LEFT JOIN end_users e ON e.id = u.end_user_id
@@ -723,7 +831,11 @@ func scanUsage(row pgx.Row) (UsageRow, error) {
 		&u.InputTokens, &u.OutputTokens, &u.TotalTokens,
 		&u.GatewayTTFTMs, &u.UpstreamTTFTMs, &u.UpstreamFirstContent,
 		&u.TotalDurationMs, &u.ChunkGapAvgMs, &u.ChunkGapMaxMs,
-		&u.InputPrice, &u.OutputPrice, &u.Cost, &u.TenantID, &u.CreatedAt,
+		&u.InputPrice, &u.OutputPrice, &u.Cost,
+		&u.CachedInputTokens, &u.CacheWriteTokens, &u.ReasoningTokens,
+		&u.CachedInputCost, &u.CacheWriteCost, &u.ReasoningCost,
+		&u.PriceVersionID, &u.TokenID, &u.ModelID, &u.ProviderID, &u.UsageRaw, &u.SortStrategy,
+		&u.TenantID, &u.CreatedAt, &u.PublicID, &u.RequestedModel,
 	)
 	return u, err
 }
@@ -746,6 +858,9 @@ func usageWhere(f UsageFilter) (string, []any) {
 	}
 	if f.ModelAlias != "" {
 		add("u.model_alias = $%d", f.ModelAlias)
+	}
+	if f.Provider != "" {
+		add("u.provider = $%d", f.Provider)
 	}
 	if f.Protocol != "" {
 		add("u.protocol = $%d", f.Protocol)

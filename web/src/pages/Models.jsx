@@ -1,30 +1,53 @@
-import React, { useEffect, useState } from "react";
-import { Alert, Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, message } from "antd";
+import React, { useEffect, useMemo, useState } from "react";
+import { Alert, Button, Checkbox, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, message } from "antd";
 import { api } from "../api";
 import { when } from "../format";
+import { DrawerFooter, StatusTag, drawerWidth } from "../ui";
+
+function previewID(slug, upstream) {
+  if (!slug || !upstream) return "";
+  return `${slug}/${upstream}`;
+}
 
 export default function Models() {
   const [providers, setProviders] = useState([]);
   const [models, setModels] = useState([]);
+  const [diffs, setDiffs] = useState([]);
   const [err, setErr] = useState("");
-  const [prov, setProv] = useState(null);
   const [model, setModel] = useState(null);
   const [prices, setPrices] = useState([]);
   const [priceFor, setPriceFor] = useState(null);
-  const [pform] = Form.useForm();
+  const [detail, setDetail] = useState(null);
+  const [endpoints, setEndpoints] = useState([]);
+  const [epTotal, setEpTotal] = useState(0);
+  const [epPage, setEpPage] = useState(1);
   const [mform] = Form.useForm();
   const [priceForm] = Form.useForm();
+  const [creating, setCreating] = useState(false);
 
   const load = async () => {
     try {
-      const [p, m] = await Promise.all([api("/providers"), api("/models")]);
+      const [p, m, d] = await Promise.all([api("/providers"), api("/models"), api("/models/migration-diffs")]);
       setProviders(p.items || []);
       setModels(m.items || []);
+      setDiffs(d.items || []);
     } catch (e) {
       setErr(e.message);
     }
   };
   useEffect(() => { load(); }, []);
+
+  const showDetail = async (row, page = 1) => {
+    setDetail(row);
+    setEpPage(page);
+    try {
+      const d = await api("/model-endpoints", { query: { model_id: row.id, page, page_size: 20 } });
+      setEndpoints(d.items || []);
+      setEpTotal(d.total || 0);
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
 
   const showPrices = async (row) => {
     setPriceFor(row);
@@ -32,158 +55,371 @@ export default function Models() {
     setPrices(d.items || []);
   };
 
+  const open = (row) => {
+    setModel(row);
+    mform.setFieldsValue(row);
+  };
+
   return (
     <div className="page">
       <div className="page-head">
         <div>
           <h1>模型</h1>
-          <p>供应商 Key 只显示掩码。模型别名按优先级挂多条上游，价格按生效时间取最新一条。</p>
+          <p>对外 ID 为供应商/上游模型名。新模型默认停用，填写售价后才能启用。上游成本只作参考，不会自动变成售价。</p>
         </div>
+        <Button type="primary" onClick={() => setCreating(true)}>新建</Button>
       </div>
       {err ? <Alert type="error" showIcon message={err} style={{ marginBottom: 12 }} /> : null}
-
-      <div className="page-head">
-        <h3 style={{ margin: 0 }}>供应商</h3>
-        <Button type="primary" onClick={() => {
-          const v = { protocol_family: "openai", status: "active", timeout_first_byte_ms: 30000, timeout_idle_ms: 60000, timeout_total_ms: 300000, supports_responses: false };
-          setProv(v);
-          pform.setFieldsValue(v);
-        }}>新建供应商</Button>
-      </div>
+      {diffs.length ? (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="以下模型原本挂了多条路由，迁移时没有自动拆分。"
+          description={diffs.map((d) => `${d.alias}：${(d.routes || []).map((r) => `${r.slug || r.provider}/${r.upstream_model}`).join("，")}`).join("；")}
+        />
+      ) : null}
       <Table
-        rowKey="id"
-        size="small"
-        pagination={false}
-        dataSource={providers}
-        style={{ marginBottom: 24 }}
-        columns={[
-          { title: "名称", dataIndex: "name" },
-          { title: "协议族", dataIndex: "protocol_family" },
-          { title: "Responses", dataIndex: "supports_responses", render: (v) => v ? "支持" : "不支持" },
-          { title: "地址", dataIndex: "base_url" },
-          { title: "上游密钥", dataIndex: "upstream_key_masked" },
-          { title: "状态", dataIndex: "status", render: (v) => <Tag>{v}</Tag> },
-          { title: "", render: (_, row) => (
-            <Space>
-              <Button size="small" onClick={() => { setProv(row); pform.setFieldsValue({ ...row, upstream_key: "" }); }}>编辑</Button>
-              <Button size="small" danger onClick={async () => {
-                try { await api(`/providers/${row.id}`, { method: "DELETE" }); load(); }
-                catch (e) { message.error(e.message); }
-              }}>删除</Button>
-            </Space>
-          ) },
-        ]}
-      />
-
-      <div className="page-head">
-        <h3 style={{ margin: 0 }}>模型别名</h3>
-        <Button type="primary" onClick={() => {
-          const v = { alias: "", status: "active", client_protocols: ["chat"], routes: [{ provider_id: providers[0]?.id, upstream_model: "", priority: 10, status: "active" }] };
-          setModel(v);
-          mform.setFieldsValue(v);
-        }}>新建别名</Button>
-      </div>
-      <Table
+        className="compact-table"
         rowKey="id"
         size="small"
         pagination={false}
         dataSource={models}
+        tableLayout="fixed"
         columns={[
-          { title: "别名", dataIndex: "alias" },
-          { title: "客户端协议", dataIndex: "client_protocols", render: (v) => (v || []).join(", ") },
-          { title: "上游", render: (_, row) => (row.routes || []).map((r) => `${r.priority}:${r.provider_name || r.provider_id}/${r.upstream_model}`).join("  ") },
-          { title: "状态", dataIndex: "status", render: (v) => <Tag>{v}</Tag> },
-          { title: "", render: (_, row) => (
-            <Space>
-              <Button size="small" onClick={() => { setModel(row); mform.setFieldsValue(row); }}>编辑</Button>
-              <Button size="small" onClick={() => showPrices(row)}>价格</Button>
-              <Button size="small" danger onClick={async () => { await api(`/models/${row.id}`, { method: "DELETE" }); load(); }}>删除</Button>
-            </Space>
-          ) },
+          { title: "对外 ID", dataIndex: "public_id", width: 220, ellipsis: true },
+          { title: "显示名", dataIndex: "display_name", width: 120, ellipsis: true },
+          { title: "供应商", dataIndex: "provider_slug", width: 140, render: (v, row) => v || (row.unsplit ? "未拆分" : "—") },
+          { title: "上游模型", dataIndex: "upstream_model", ellipsis: true, render: (v, row) => v || (row.routes || []).map((r) => r.upstream_model).join("，") },
+          { title: "作者", dataIndex: "vendor", width: 100, render: (v) => v || "—" },
+          { title: "模型名", dataIndex: "model_name", width: 140, ellipsis: true },
+          { title: "输入价", dataIndex: "input_price", width: 80, render: (v) => v ?? "—" },
+          { title: "输出价", dataIndex: "output_price", width: 80, render: (v) => v ?? "—" },
+          { title: "状态", dataIndex: "status", width: 80, render: (v) => <StatusTag value={v} /> },
+          {
+            title: "操作",
+            width: 250,
+            render: (_, row) => (
+              <Space size={4}>
+                <Button size="small" onClick={() => showDetail(row)}>详情</Button>
+                <Button size="small" onClick={() => open(row)}>编辑</Button>
+                <Button size="small" onClick={() => showPrices(row)}>价格</Button>
+                <Popconfirm
+                  title="删除这个模型？"
+                  okText="删除"
+                  cancelText="取消"
+                  onConfirm={async () => {
+                    try { await api(`/models/${row.id}`, { method: "DELETE" }); load(); }
+                    catch (e) { message.error(e.message); }
+                  }}
+                >
+                  <Button size="small" danger>删除</Button>
+                </Popconfirm>
+              </Space>
+            ),
+          },
         ]}
       />
 
-      <Modal title={prov?.id ? "编辑供应商" : "新建供应商"} open={!!prov} onCancel={() => setProv(null)} onOk={() => pform.submit()} destroyOnClose width={560}>
-        <Form form={pform} layout="vertical" onFinish={async (v) => {
-          try {
-            if (prov.id) await api(`/providers/${prov.id}`, { method: "PUT", body: v });
-            else await api("/providers", { method: "POST", body: v });
-            setProv(null);
-            load();
-          } catch (e) { message.error(e.message); }
-        }}>
-          <Form.Item name="name" label="名称" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="protocol_family" label="协议族" rules={[{ required: true }]}>
-            <Select options={[{ value: "openai", label: "openai" }, { value: "anthropic", label: "anthropic" }]} />
-          </Form.Item>
-          <Form.Item name="supports_responses" label="支持 Responses" valuePropName="checked"><Switch /></Form.Item>
-          <Form.Item name="base_url" label="Base URL" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="upstream_key" label={prov?.id ? "API Key（留空则保持原值）" : "API Key"} rules={prov?.id ? [] : [{ required: true }]}><Input.Password /></Form.Item>
-          <Space>
-            <Form.Item name="timeout_first_byte_ms" label="首包超时 ms"><InputNumber min={1} /></Form.Item>
-            <Form.Item name="timeout_idle_ms" label="空闲超时 ms"><InputNumber min={1} /></Form.Item>
-            <Form.Item name="timeout_total_ms" label="总超时 ms"><InputNumber min={1} /></Form.Item>
-          </Space>
-          <Form.Item name="status" label="状态"><Input /></Form.Item>
-        </Form>
-      </Modal>
+      <CreateModels
+        open={creating}
+        providers={providers.filter((p) => p.status === "active")}
+        onClose={() => setCreating(false)}
+        onDone={() => { setCreating(false); load(); }}
+      />
 
-      <Modal title={model?.id ? "编辑别名" : "新建别名"} open={!!model} onCancel={() => setModel(null)} onOk={() => mform.submit()} destroyOnClose width={680}>
-        <Form form={mform} layout="vertical" onFinish={async (v) => {
-          try {
-            if (model.id) await api(`/models/${model.id}`, { method: "PUT", body: v });
-            else await api("/models", { method: "POST", body: v });
-            setModel(null);
-            load();
-          } catch (e) { message.error(e.message); }
-        }}>
-          <Form.Item name="alias" label="别名" rules={[{ required: true }]}><Input /></Form.Item>
+      <Drawer
+        title="编辑模型"
+        width={drawerWidth}
+        open={!!model}
+        onClose={() => setModel(null)}
+        destroyOnClose
+        footer={<DrawerFooter onCancel={() => setModel(null)} onOk={() => mform.submit()} />}
+      >
+        {model?.unsplit ? <Alert type="warning" showIcon message="这个模型仍挂着多条上游，迁移时没有拆分。" style={{ marginBottom: 12 }} /> : null}
+        <Form
+          form={mform}
+          layout="vertical"
+          onFinish={async (v) => {
+            try {
+              await api(`/models/${model.id}`, {
+                method: "PUT",
+                body: {
+                  ...model,
+                  display_name: v.display_name,
+                  client_protocols: v.client_protocols,
+                  status: v.status,
+                  routes: model.routes,
+                },
+              });
+              setModel(null);
+              load();
+            } catch (e) { message.error(e.message); }
+          }}
+        >
+          <Form.Item label="对外 ID"><Input value={model?.public_id} disabled /></Form.Item>
+          <Form.Item name="display_name" label="显示名"><Input /></Form.Item>
           <Form.Item name="client_protocols" label="客户端协议" rules={[{ required: true }]}>
             <Select mode="multiple" options={["chat", "responses", "messages"].map((v) => ({ value: v, label: v }))} />
           </Form.Item>
-          <Form.Item name="status" label="状态"><Input /></Form.Item>
-          <Form.List name="routes">
-            {(fields, { add, remove }) => (
-              <div>
-                {fields.map((field) => (
-                  <Space key={field.key} align="baseline" style={{ display: "flex", marginBottom: 8 }}>
-                    <Form.Item name={[field.name, "provider_id"]} rules={[{ required: true }]}>
-                      <Select style={{ width: 180 }} placeholder="供应商" options={providers.map((p) => ({ value: p.id, label: p.name }))} />
-                    </Form.Item>
-                    <Form.Item name={[field.name, "upstream_model"]} rules={[{ required: true }]}><Input placeholder="上游模型" /></Form.Item>
-                    <Form.Item name={[field.name, "priority"]}><InputNumber placeholder="优先级" /></Form.Item>
-                    <Button onClick={() => remove(field.name)}>移除</Button>
-                  </Space>
-                ))}
-                <Button onClick={() => add({ priority: 100, status: "active" })}>添加上游</Button>
-              </div>
-            )}
-          </Form.List>
+          <Form.Item name="status" label="状态">
+            <Select options={[{ value: "active", label: "启用" }, { value: "disabled", label: "停用" }]} />
+          </Form.Item>
         </Form>
-      </Modal>
+      </Drawer>
 
-      <Modal title={priceFor ? `${priceFor.alias} 的价格` : "价格"} open={!!priceFor} onCancel={() => setPriceFor(null)} footer={null} destroyOnClose>
-        <Form form={priceForm} layout="inline" style={{ marginBottom: 12 }} onFinish={async (v) => {
-          try {
-            await api(`/models/${priceFor.id}/prices`, {
-              method: "POST",
-              body: { input_price: v.input_price, output_price: v.output_price, effective_at: new Date(v.effective_at).toISOString() },
-            });
-            showPrices(priceFor);
-            priceForm.resetFields();
-          } catch (e) { message.error(e.message); }
-        }}>
+      <Drawer
+        title={detail ? `${detail.public_id || detail.alias} 的模型端点` : "模型端点"}
+        width={drawerWidth}
+        open={!!detail}
+        onClose={() => setDetail(null)}
+        extra={detail ? <Button type="primary" onClick={() => { const row = detail; setDetail(null); open(row); }}>编辑</Button> : null}
+      >
+        <Table
+          size="small"
+          rowKey={(row) => `${row.model_id}-${row.priority}-${row.upstream_model}-${row.provider_name}`}
+          dataSource={endpoints}
+          pagination={{
+            current: epPage,
+            pageSize: 20,
+            total: epTotal,
+            onChange: (page) => detail && showDetail(detail, page),
+          }}
+          columns={[
+            { title: "供应商", dataIndex: "provider_name" },
+            { title: "上游模型", dataIndex: "upstream_model" },
+            { title: "客户端协议", dataIndex: "client_protocols", render: (v) => (v || []).join(", ") },
+            { title: "优先级", dataIndex: "priority", width: 80 },
+            { title: "状态", dataIndex: "status", width: 90, render: (v) => <StatusTag value={v} /> },
+          ]}
+        />
+      </Drawer>
+
+      <Drawer
+        title={priceFor ? `${priceFor.public_id || priceFor.alias} 的价格` : "价格"}
+        width={drawerWidth}
+        open={!!priceFor}
+        onClose={() => setPriceFor(null)}
+        destroyOnClose
+      >
+        {priceFor?.input_cost != null || priceFor?.output_cost != null ? (
+          <p className="hint">上游成本参考：输入 {priceFor.input_cost ?? "—"} / 输出 {priceFor.output_cost ?? "—"}。这不是售价。</p>
+        ) : null}
+        <Form
+          form={priceForm}
+          layout="inline"
+          className="toolbar"
+          onFinish={async (v) => {
+            try {
+              await api(`/models/${priceFor.id}/prices`, {
+                method: "POST",
+                body: {
+                  input_price: v.input_price,
+                  output_price: v.output_price,
+                  cached_input_price: v.cached_input_price,
+                  cache_write_price: v.cache_write_price,
+                  reasoning_price: v.reasoning_price,
+                  effective_from: new Date(v.effective_at).toISOString(),
+                  effective_until: v.effective_until ? new Date(v.effective_until).toISOString() : null,
+                },
+              });
+              showPrices(priceFor);
+              priceForm.resetFields();
+              load();
+            } catch (e) { message.error(e.message); }
+          }}
+        >
           <Form.Item name="input_price" rules={[{ required: true }]}><InputNumber placeholder="输入价 / 百万" step={0.01} /></Form.Item>
           <Form.Item name="output_price" rules={[{ required: true }]}><InputNumber placeholder="输出价 / 百万" step={0.01} /></Form.Item>
+          <Form.Item name="cached_input_price"><InputNumber placeholder="缓存读取价" step={0.01} /></Form.Item>
+          <Form.Item name="cache_write_price"><InputNumber placeholder="缓存写入价" step={0.01} /></Form.Item>
+          <Form.Item name="reasoning_price"><InputNumber placeholder="推理价" step={0.01} /></Form.Item>
           <Form.Item name="effective_at" rules={[{ required: true }]}><Input type="datetime-local" /></Form.Item>
-          <Button htmlType="submit" type="primary">添加</Button>
+          <Form.Item name="effective_until"><Input type="datetime-local" /></Form.Item>
+          <Button htmlType="submit" type="primary">新增版本</Button>
         </Form>
-        <Table size="small" rowKey="id" pagination={false} dataSource={prices} columns={[
-          { title: "输入价", dataIndex: "input_price" },
-          { title: "输出价", dataIndex: "output_price" },
-          { title: "生效时间", dataIndex: "effective_at", render: when },
-        ]} />
-      </Modal>
+        <Table
+          size="small"
+          rowKey="id"
+          pagination={false}
+          dataSource={prices}
+          columns={[
+            { title: "输入价", dataIndex: "input_price" },
+            { title: "输出价", dataIndex: "output_price" },
+            { title: "缓存读取", dataIndex: "cached_input_price", render: (v) => v ?? "—" },
+            { title: "推理", dataIndex: "reasoning_price", render: (v) => v ?? "—" },
+            { title: "生效", dataIndex: "effective_from", render: when },
+            { title: "截止", dataIndex: "effective_until", render: when },
+          ]}
+        />
+      </Drawer>
     </div>
+  );
+}
+
+function CreateModels({ open, providers, onClose, onDone }) {
+  const [providerID, setProviderID] = useState(null);
+  const [timeoutMs, setTimeoutMs] = useState(15000);
+  const [items, setItems] = useState([]);
+  const [selected, setSelected] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [fetchErr, setFetchErr] = useState("");
+  const [unsupported, setUnsupported] = useState(false);
+  const [manual, setManual] = useState("");
+  const [vendor, setVendor] = useState();
+  const [keyword, setKeyword] = useState("");
+  const [added, setAdded] = useState();
+  const [summary, setSummary] = useState("");
+  const [protocols, setProtocols] = useState(["chat"]);
+  const provider = providers.find((p) => p.id === providerID);
+  const slug = provider?.slug || "";
+
+  const filtered = useMemo(() => items.filter((row) => {
+    if (vendor && row.vendor !== vendor) return false;
+    if (keyword && !`${row.upstream_model} ${row.public_id} ${row.model_name}`.toLowerCase().includes(keyword.toLowerCase())) return false;
+    if (added === "yes" && !row.exists) return false;
+    if (added === "no" && row.exists) return false;
+    return true;
+  }), [items, vendor, keyword, added]);
+
+  const vendors = [...new Set(items.map((row) => row.vendor).filter(Boolean))];
+
+  const fetchList = async () => {
+    if (!providerID) {
+      message.error("请先选择供应商");
+      return;
+    }
+    setLoading(true);
+    setFetchErr("");
+    setUnsupported(false);
+    try {
+      const d = await api(`/providers/${providerID}/model-list`, { method: "POST", body: { timeout_ms: timeoutMs } });
+      setItems(d.items || []);
+      setSelected([]);
+      if (!d.ok) {
+        setFetchErr(d.error || "读取失败");
+        setUnsupported(!!d.unsupported);
+      }
+    } catch (e) {
+      setFetchErr(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const addManual = () => {
+    const name = manual.trim();
+    if (!name || !slug) return;
+    const upstream = name;
+    const vendorName = upstream.includes("/") ? upstream.split("/")[0] : "";
+    const modelName = upstream.includes("/") ? upstream.slice(upstream.indexOf("/") + 1) : upstream;
+    setItems((rows) => rows.some((r) => r.upstream_model === upstream) ? rows : [...rows, {
+      upstream_model: upstream,
+      public_id: previewID(slug, upstream),
+      vendor: vendorName,
+      model_name: modelName,
+      exists: false,
+    }]);
+    setManual("");
+    setUnsupported(true);
+  };
+
+  const importSelected = async () => {
+    const chosen = items.filter((row) => selected.includes(row.upstream_model));
+    if (!chosen.length) {
+      message.error("请先勾选要添加的模型");
+      return;
+    }
+    const d = await api("/models/import", {
+      method: "POST",
+      body: {
+        provider_id: providerID,
+        client_protocols: protocols,
+        items: chosen.map((row) => ({
+          upstream_model: row.upstream_model,
+          vendor: row.vendor,
+          display_name: row.public_id,
+          input_cost: row.input_cost,
+          output_cost: row.output_cost,
+        })),
+      },
+    });
+    setSummary(d.summary || "");
+    const byName = Object.fromEntries((d.items || []).map((row) => [row.upstream_model, row]));
+    setItems((rows) => rows.map((row) => {
+      const hit = byName[row.upstream_model];
+      if (!hit) return row;
+      return { ...row, exists: hit.status === "created" || hit.status === "exists", result: hit.status === "exists" ? "已存在" : hit.status === "created" ? "已添加" : hit.message };
+    }));
+    message.success(d.summary || "已提交");
+  };
+
+  return (
+    <Modal title="新建模型" open={open} onCancel={onClose} width={920} footer={null} destroyOnClose>
+      <Space wrap style={{ marginBottom: 12 }}>
+        <Select
+          style={{ width: 220 }}
+          placeholder="选择供应商"
+          value={providerID}
+          onChange={(v) => {
+            const next = providers.find((p) => p.id === v);
+            setProviderID(v);
+            setProtocols(next?.supported_endpoints?.length ? next.supported_endpoints : ["chat"]);
+            setItems([]);
+            setSelected([]);
+            setFetchErr("");
+            setSummary("");
+          }}
+          options={providers.map((p) => ({ value: p.id, label: p.name }))}
+        />
+        <InputNumber min={1000} max={60000} value={timeoutMs} onChange={(v) => setTimeoutMs(v || 15000)} addonAfter="毫秒" />
+        <Select mode="multiple" style={{ minWidth: 180 }} value={protocols} onChange={setProtocols} options={["chat", "responses", "messages"].map((v) => ({ value: v, label: v }))} />
+        <Button type="primary" loading={loading} onClick={fetchList}>读取上游模型列表</Button>
+        <Button onClick={fetchList} disabled={!fetchErr}>重试</Button>
+      </Space>
+      {fetchErr ? <Alert type="error" showIcon message={fetchErr} style={{ marginBottom: 12 }} /> : null}
+      {unsupported || fetchErr ? (
+        <Space style={{ marginBottom: 12 }}>
+          <Input placeholder="手动添加上游模型名" value={manual} onChange={(e) => setManual(e.target.value)} style={{ width: 280 }} />
+          <Button onClick={addManual}>加入列表</Button>
+        </Space>
+      ) : null}
+      <Space wrap style={{ marginBottom: 12 }}>
+        <Select allowClear placeholder="作者" style={{ width: 140 }} value={vendor} onChange={setVendor} options={vendors.map((v) => ({ value: v, label: v }))} />
+        <Input allowClear placeholder="名称关键字" value={keyword} onChange={(e) => setKeyword(e.target.value)} style={{ width: 180 }} />
+        <Select allowClear placeholder="是否已添加" style={{ width: 140 }} value={added} onChange={setAdded} options={[{ value: "yes", label: "已添加" }, { value: "no", label: "未添加" }]} />
+        <Button onClick={() => setSelected(filtered.map((r) => r.upstream_model))}>全选当前结果</Button>
+        <Button onClick={() => setSelected(filtered.map((r) => r.upstream_model).filter((id) => !selected.includes(id)))}>反选</Button>
+        <Button onClick={() => setSelected([])}>清空</Button>
+        <Button type="primary" onClick={importSelected}>一键添加</Button>
+      </Space>
+      {summary ? <Alert type="info" showIcon message={summary} style={{ marginBottom: 12 }} /> : null}
+      <Table
+        size="small"
+        rowKey="upstream_model"
+        pagination={false}
+        dataSource={filtered}
+        scroll={{ y: 360 }}
+        columns={[
+          {
+            title: "",
+            width: 40,
+            render: (_, row) => (
+              <Checkbox
+                checked={selected.includes(row.upstream_model)}
+                onChange={(e) => setSelected((cur) => e.target.checked ? [...cur, row.upstream_model] : cur.filter((id) => id !== row.upstream_model))}
+              />
+            ),
+          },
+          { title: "上游模型名", dataIndex: "upstream_model" },
+          { title: "对外 ID", dataIndex: "public_id", render: (v, row) => v || previewID(slug, row.upstream_model) },
+          { title: "作者", dataIndex: "vendor", render: (v) => v || "—" },
+          { title: "是否已存在", dataIndex: "exists", width: 110, render: (v, row) => row.result || (v ? "已存在" : "未添加") },
+        ]}
+      />
+      <div style={{ marginTop: 12, textAlign: "right" }}>
+        <Button onClick={onDone}>完成</Button>
+      </div>
+    </Modal>
   );
 }

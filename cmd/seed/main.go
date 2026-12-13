@@ -50,6 +50,13 @@ func main() {
 	if err := pg.CreateAdmin(ctx, "admin", string(hash)); err != nil {
 		fatal(err)
 	}
+	userHash, err := bcrypt.GenerateFromPassword([]byte("user123"), bcrypt.DefaultCost)
+	if err != nil {
+		fatal(err)
+	}
+	if err := pg.CreateAdmin(ctx, "user", string(userHash)); err != nil {
+		fatal(err)
+	}
 	if err := reset(ctx, pg); err != nil {
 		fatal(err)
 	}
@@ -59,6 +66,9 @@ func main() {
 		RPMLimit: 600, TPMLimit: 200000, Concurrency: 20,
 	})
 	if err != nil {
+		fatal(err)
+	}
+	if err := pg.SetConsoleProject(ctx, "user", eva.ID); err != nil {
 		fatal(err)
 	}
 	mega, err := pg.CreateProject(ctx, store.Project{
@@ -148,10 +158,10 @@ func main() {
 		if err != nil {
 			fatal(err)
 		}
-		if _, err := pg.AddPrice(ctx, m.ID, sp.price.in*1.4, sp.price.out*1.4, oldAt); err != nil {
+		if _, err := pg.AddPrice(ctx, m.ID, store.ModelPrice{InputPrice: sp.price.in * 1.4, OutputPrice: sp.price.out * 1.4, EffectiveAt: oldAt, EffectiveUntil: &curAt}); err != nil {
 			fatal(err)
 		}
-		if _, err := pg.AddPrice(ctx, m.ID, sp.price.in, sp.price.out, curAt); err != nil {
+		if _, err := pg.AddPrice(ctx, m.ID, store.ModelPrice{InputPrice: sp.price.in, OutputPrice: sp.price.out, EffectiveAt: curAt}); err != nil {
 			fatal(err)
 		}
 	}
