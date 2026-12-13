@@ -4,8 +4,8 @@ import { api } from "../api";
 import { money, num, when } from "../format";
 
 export default function Users() {
-  const [apps, setApps] = useState([]);
-  const [appID, setAppID] = useState();
+  const [projects, setProjects] = useState([]);
+  const [projectID, setAppID] = useState();
   const [q, setQ] = useState("");
   const [users, setUsers] = useState([]);
   const [err, setErr] = useState("");
@@ -15,43 +15,43 @@ export default function Users() {
   const [records, setRecords] = useState([]);
 
   useEffect(() => {
-    api("/applications").then((d) => {
+    api("/projects").then((d) => {
       const items = d.items || [];
-      setApps(items);
+      setProjects(items);
       if (items[0]) setAppID(items[0].id);
     }).catch((e) => setErr(e.message));
   }, []);
 
-  const load = (id = appID, query = q) => {
+  const load = (id = projectID, query = q) => {
     if (!id) return;
-    api("/end-users", { query: { application_id: id, q: query } })
+    api("/end-users", { query: { project_id: id, q: query } })
       .then((d) => setUsers(d.items || []))
       .catch((e) => setErr(e.message));
   };
-  useEffect(() => { load(); }, [appID]);
+  useEffect(() => { load(); }, [projectID]);
 
   return (
     <div className="page">
       <div className="page-head">
         <div>
           <h1>用户与会话</h1>
-          <p>终端用户按产品隔离。点用户看会话，点会话看这次对话里的全部调用。</p>
+          <p>终端用户按项目隔离。点用户看会话，点会话看这次对话里的全部调用。</p>
         </div>
       </div>
       {err ? <Alert type="error" showIcon message={err} style={{ marginBottom: 12 }} /> : null}
       <Space className="filters">
         <Select
           style={{ width: 180 }}
-          value={appID}
-          placeholder="选择产品"
-          options={apps.map((a) => ({ value: a.id, label: a.name }))}
+          value={projectID}
+          placeholder="选择项目"
+          options={projects.map((a) => ({ value: a.id, label: a.name }))}
           onChange={setAppID}
         />
         <Input.Search
           allowClear
           placeholder="外部用户 ID"
           style={{ width: 220 }}
-          onSearch={(v) => { setQ(v); load(appID, v); }}
+          onSearch={(v) => { setQ(v); load(projectID, v); }}
         />
       </Space>
       <Table

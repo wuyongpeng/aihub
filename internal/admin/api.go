@@ -31,14 +31,14 @@ func (a *API) Routes(r chi.Router) {
 		r.Use(a.middleware)
 		r.Get("/me", a.me)
 		r.Get("/overview", a.overview)
-		r.Get("/applications", a.listApps)
-		r.Post("/applications", a.createApp)
-		r.Get("/applications/{id}", a.getApp)
-		r.Put("/applications/{id}", a.updateApp)
-		r.Get("/applications/{id}/stats", a.appStats)
-		r.Get("/applications/{id}/keys", a.listKeys)
-		r.Post("/applications/{id}/keys", a.createKey)
-		r.Post("/api-keys/{id}/revoke", a.revokeKey)
+		r.Get("/projects", a.listProjects)
+		r.Post("/projects", a.createProject)
+		r.Get("/projects/{id}", a.getProject)
+		r.Put("/projects/{id}", a.updateProject)
+		r.Get("/projects/{id}/stats", a.projectStats)
+		r.Get("/projects/{id}/tokens", a.listTokens)
+		r.Post("/projects/{id}/tokens", a.createToken)
+		r.Post("/tokens/{id}/revoke", a.revokeToken)
 		r.Get("/end-users", a.listUsers)
 		r.Get("/end-users/{id}/sessions", a.listSessions)
 		r.Get("/sessions/{id}/records", a.sessionRecords)
@@ -115,8 +115,8 @@ func (a *API) overview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ov)
 }
 
-func (a *API) listApps(w http.ResponseWriter, r *http.Request) {
-	items, err := a.store.ListApplications(r.Context())
+func (a *API) listProjects(w http.ResponseWriter, r *http.Request) {
+	items, err := a.store.ListProjects(r.Context())
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -124,13 +124,13 @@ func (a *API) listApps(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"items": items})
 }
 
-func (a *API) createApp(w http.ResponseWriter, r *http.Request) {
-	var app store.Application
-	if err := json.NewDecoder(r.Body).Decode(&app); err != nil || app.Name == "" {
+func (a *API) createProject(w http.ResponseWriter, r *http.Request) {
+	var project store.Project
+	if err := json.NewDecoder(r.Body).Decode(&project); err != nil || project.Name == "" {
 		writeErr(w, 400, "name is required")
 		return
 	}
-	got, err := a.store.CreateApplication(r.Context(), app)
+	got, err := a.store.CreateProject(r.Context(), project)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -138,12 +138,12 @@ func (a *API) createApp(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, got)
 }
 
-func (a *API) getApp(w http.ResponseWriter, r *http.Request) {
+func (a *API) getProject(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	got, err := a.store.GetApplication(r.Context(), id)
+	got, err := a.store.GetProject(r.Context(), id)
 	if err != nil {
 		writeStoreErr(w, err)
 		return
@@ -151,18 +151,18 @@ func (a *API) getApp(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, got)
 }
 
-func (a *API) updateApp(w http.ResponseWriter, r *http.Request) {
+func (a *API) updateProject(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	var app store.Application
-	if err := json.NewDecoder(r.Body).Decode(&app); err != nil || app.Name == "" {
+	var project store.Project
+	if err := json.NewDecoder(r.Body).Decode(&project); err != nil || project.Name == "" {
 		writeErr(w, 400, "name is required")
 		return
 	}
-	app.ID = id
-	got, err := a.store.UpdateApplication(r.Context(), app)
+	project.ID = id
+	got, err := a.store.UpdateProject(r.Context(), project)
 	if err != nil {
 		writeStoreErr(w, err)
 		return
@@ -170,7 +170,7 @@ func (a *API) updateApp(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, got)
 }
 
-func (a *API) appStats(w http.ResponseWriter, r *http.Request) {
+func (a *API) projectStats(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
@@ -184,12 +184,12 @@ func (a *API) appStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, sum)
 }
 
-func (a *API) listKeys(w http.ResponseWriter, r *http.Request) {
+func (a *API) listTokens(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	items, err := a.store.ListKeys(r.Context(), id)
+	items, err := a.store.ListTokens(r.Context(), id)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -197,7 +197,7 @@ func (a *API) listKeys(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"items": items})
 }
 
-func (a *API) createKey(w http.ResponseWriter, r *http.Request) {
+func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
@@ -211,7 +211,7 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	k, err := a.store.InsertKey(r.Context(), id, req.Name, prefix, hash)
+	k, err := a.store.InsertToken(r.Context(), id, req.Name, prefix, hash)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -220,12 +220,12 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, k)
 }
 
-func (a *API) revokeKey(w http.ResponseWriter, r *http.Request) {
+func (a *API) revokeToken(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	if err := a.store.RevokeKey(r.Context(), id); err != nil {
+	if err := a.store.RevokeToken(r.Context(), id); err != nil {
 		writeStoreErr(w, err)
 		return
 	}
@@ -233,12 +233,12 @@ func (a *API) revokeKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) listUsers(w http.ResponseWriter, r *http.Request) {
-	appID, err := strconv.ParseInt(r.URL.Query().Get("application_id"), 10, 64)
-	if err != nil || appID <= 0 {
-		writeErr(w, 400, "application_id is required")
+	projectID, err := strconv.ParseInt(r.URL.Query().Get("project_id"), 10, 64)
+	if err != nil || projectID <= 0 {
+		writeErr(w, 400, "project_id is required")
 		return
 	}
-	items, err := a.store.ListEndUsers(r.Context(), appID, r.URL.Query().Get("q"))
+	items, err := a.store.ListEndUsers(r.Context(), projectID, r.URL.Query().Get("q"))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -270,7 +270,7 @@ func (a *API) sessionRecords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := usageFilter(r)
-	f.ApplicationID = &sess.ApplicationID
+	f.ProjectID = &sess.ProjectID
 	f.SessionID = sess.ExternalSessionID
 	items, total, err := a.store.ListUsage(r.Context(), f)
 	if err != nil {
@@ -449,9 +449,9 @@ func usageFilter(r *http.Request) store.UsageFilter {
 		Limit:      atoi(q.Get("limit")),
 		Offset:     atoi(q.Get("offset")),
 	}
-	if v := q.Get("application_id"); v != "" {
+	if v := q.Get("project_id"); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			f.ApplicationID = &n
+			f.ProjectID = &n
 		}
 	}
 	if v := q.Get("end_user_id"); v != "" {
@@ -487,7 +487,7 @@ func decodeProvider(w http.ResponseWriter, r *http.Request) (store.ProviderInput
 		ProtocolFamily     string `json:"protocol_family"`
 		SupportsResponses  bool   `json:"supports_responses"`
 		BaseURL            string `json:"base_url"`
-		APIKey             string `json:"api_key"`
+		UpstreamKey        string `json:"upstream_key"`
 		TimeoutFirstByteMs int    `json:"timeout_first_byte_ms"`
 		TimeoutIdleMs      int    `json:"timeout_idle_ms"`
 		TimeoutTotalMs     int    `json:"timeout_total_ms"`
@@ -512,7 +512,7 @@ func decodeProvider(w http.ResponseWriter, r *http.Request) (store.ProviderInput
 	}
 	return store.ProviderInput{
 		Name: req.Name, ProtocolFamily: req.ProtocolFamily, SupportsResponses: req.SupportsResponses,
-		BaseURL: req.BaseURL, APIKey: req.APIKey,
+		BaseURL: req.BaseURL, UpstreamKey: req.UpstreamKey,
 		TimeoutFirstByteMs: req.TimeoutFirstByteMs, TimeoutIdleMs: req.TimeoutIdleMs, TimeoutTotalMs: req.TimeoutTotalMs,
 		Status: req.Status,
 	}, true

@@ -50,7 +50,7 @@ export default function Overview() {
         <div className="stat"><div className="k">P95 TTFT</div><div className="v">{ms(s.p95_ttft_ms)}</div></div>
       </div>
       <div className="split">
-        <div className="panel"><h3>按产品</h3><Bars rows={data?.by_application || []} /></div>
+        <div className="panel"><h3>按项目</h3><Bars rows={data?.by_project || []} /></div>
         <div className="panel"><h3>按协议</h3><Bars rows={data?.by_protocol || []} /></div>
       </div>
       <div className="split">

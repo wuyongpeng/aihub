@@ -30,7 +30,7 @@ func (s *PG) CreateAdmin(ctx context.Context, username, hash string) error {
 }
 
 func (s *PG) Overview(ctx context.Context, from, to time.Time, label string) (Overview, error) {
-	out := Overview{Range: label, From: from, To: to, ByApplication: []Bucket{}, ByModel: []Bucket{}, ByProtocol: []Bucket{}, ByError: []ErrorBucket{}}
+	out := Overview{Range: label, From: from, To: to, ByProject: []Bucket{}, ByModel: []Bucket{}, ByProtocol: []Bucket{}, ByError: []ErrorBucket{}}
 	var avg, p95 *float64
 	err := s.pool.QueryRow(ctx, `
 		SELECT COUNT(*),
@@ -60,12 +60,12 @@ func (s *PG) Overview(ctx context.Context, from, to time.Time, label string) (Ov
 	if p95 != nil {
 		out.Summary.P95TTFTMs = *p95
 	}
-	out.ByApplication, err = s.buckets(ctx, `
+	out.ByProject, err = s.buckets(ctx, `
 		SELECT COALESCE(a.name, 'unknown'), COUNT(u.id),
 		       COALESCE(SUM(u.total_tokens),0)::bigint, COALESCE(SUM(u.cost),0)::float8,
 		       COUNT(*) FILTER (WHERE u.status='success')
 		FROM usage_records u
-		LEFT JOIN applications a ON a.id = u.application_id
+		LEFT JOIN projects a ON a.id = u.project_id
 		WHERE u.created_at >= $1 AND u.created_at < $2
 		GROUP BY COALESCE(a.name, 'unknown')
 		ORDER BY COUNT(u.id) DESC
@@ -142,66 +142,66 @@ func (s *PG) buckets(ctx context.Context, q string, from, to time.Time) ([]Bucke
 	return out, rows.Err()
 }
 
-func (s *PG) ListApplications(ctx context.Context) ([]Application, error) {
+func (s *PG) ListProjects(ctx context.Context) ([]Project, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, name, description, status, rpm_limit, tpm_limit, concurrency_limit, tenant_id, created_at, updated_at
-		FROM applications ORDER BY id
+		FROM projects ORDER BY id
 	`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Application
+	var out []Project
 	for rows.Next() {
-		a, err := scanApp(rows)
+		a, err := scanProject(rows)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, a)
 	}
 	if out == nil {
-		out = []Application{}
+		out = []Project{}
 	}
 	return out, rows.Err()
 }
 
-func scanApp(row pgx.Row) (Application, error) {
-	var a Application
+func scanProject(row pgx.Row) (Project, error) {
+	var a Project
 	err := row.Scan(&a.ID, &a.Name, &a.Description, &a.Status, &a.RPMLimit, &a.TPMLimit, &a.Concurrency, &a.TenantID, &a.CreatedAt, &a.UpdatedAt)
 	return a, err
 }
 
-func (s *PG) GetApplication(ctx context.Context, id int64) (Application, error) {
-	a, err := scanApp(s.pool.QueryRow(ctx, `
+func (s *PG) GetProject(ctx context.Context, id int64) (Project, error) {
+	a, err := scanProject(s.pool.QueryRow(ctx, `
 		SELECT id, name, description, status, rpm_limit, tpm_limit, concurrency_limit, tenant_id, created_at, updated_at
-		FROM applications WHERE id=$1
+		FROM projects WHERE id=$1
 	`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Application{}, ErrNotFound
+		return Project{}, ErrNotFound
 	}
 	return a, err
 }
 
-func (s *PG) CreateApplication(ctx context.Context, a Application) (Application, error) {
+func (s *PG) CreateProject(ctx context.Context, a Project) (Project, error) {
 	if a.Status == "" {
 		a.Status = "active"
 	}
-	return scanApp(s.pool.QueryRow(ctx, `
-		INSERT INTO applications (name, description, status, rpm_limit, tpm_limit, concurrency_limit, tenant_id)
+	return scanProject(s.pool.QueryRow(ctx, `
+		INSERT INTO projects (name, description, status, rpm_limit, tpm_limit, concurrency_limit, tenant_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7)
 		RETURNING id, name, description, status, rpm_limit, tpm_limit, concurrency_limit, tenant_id, created_at, updated_at
 	`, a.Name, a.Description, a.Status, a.RPMLimit, a.TPMLimit, a.Concurrency, a.TenantID))
 }
 
-func (s *PG) UpdateApplication(ctx context.Context, a Application) (Application, error) {
-	got, err := scanApp(s.pool.QueryRow(ctx, `
-		UPDATE applications
+func (s *PG) UpdateProject(ctx context.Context, a Project) (Project, error) {
+	got, err := scanProject(s.pool.QueryRow(ctx, `
+		UPDATE projects
 		SET name=$2, description=$3, status=$4, rpm_limit=$5, tpm_limit=$6, concurrency_limit=$7, tenant_id=$8, updated_at=now()
 		WHERE id=$1
 		RETURNING id, name, description, status, rpm_limit, tpm_limit, concurrency_limit, tenant_id, created_at, updated_at
 	`, a.ID, a.Name, a.Description, a.Status, a.RPMLimit, a.TPMLimit, a.Concurrency, a.TenantID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Application{}, ErrNotFound
+		return Project{}, ErrNotFound
 	}
 	return got, err
 }
@@ -216,7 +216,7 @@ func (s *PG) AppStats(ctx context.Context, id int64, from, to time.Time) (Summar
 		       COALESCE(AVG(gateway_ttft_ms)::float8, 0),
 		       COALESCE((percentile_cont(0.95) WITHIN GROUP (ORDER BY gateway_ttft_ms))::float8, 0)
 		FROM usage_records
-		WHERE application_id=$1 AND created_at >= $2 AND created_at < $3
+		WHERE project_id=$1 AND created_at >= $2 AND created_at < $3
 	`, id, from, to).Scan(&sum.Requests, &sum.Success, &sum.InputTokens, &sum.OutputTokens, &sum.TotalTokens, &sum.Cost, &sum.AvgTTFTMs, &sum.P95TTFTMs)
 	if sum.Requests > 0 {
 		sum.SuccessRate = float64(sum.Success) / float64(sum.Requests)
@@ -224,42 +224,42 @@ func (s *PG) AppStats(ctx context.Context, id int64, from, to time.Time) (Summar
 	return sum, err
 }
 
-func (s *PG) ListKeys(ctx context.Context, appID int64) ([]APIKey, error) {
+func (s *PG) ListTokens(ctx context.Context, projectID int64) ([]Token, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, application_id, key_prefix, name, status, created_at, revoked_at
-		FROM api_keys WHERE application_id=$1 ORDER BY id DESC
-	`, appID)
+		SELECT id, project_id, key_prefix, name, status, created_at, revoked_at
+		FROM tokens WHERE project_id=$1 ORDER BY id DESC
+	`, projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []APIKey
+	var out []Token
 	for rows.Next() {
-		var k APIKey
-		if err := rows.Scan(&k.ID, &k.ApplicationID, &k.Prefix, &k.Name, &k.Status, &k.CreatedAt, &k.RevokedAt); err != nil {
+		var k Token
+		if err := rows.Scan(&k.ID, &k.ProjectID, &k.Prefix, &k.Name, &k.Status, &k.CreatedAt, &k.RevokedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, k)
 	}
 	if out == nil {
-		out = []APIKey{}
+		out = []Token{}
 	}
 	return out, rows.Err()
 }
 
-func (s *PG) InsertKey(ctx context.Context, appID int64, name, prefix, hash string) (APIKey, error) {
-	var k APIKey
+func (s *PG) InsertToken(ctx context.Context, projectID int64, name, prefix, hash string) (Token, error) {
+	var k Token
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO api_keys (application_id, key_hash, key_prefix, name)
+		INSERT INTO tokens (project_id, key_hash, key_prefix, name)
 		VALUES ($1,$2,$3,$4)
-		RETURNING id, application_id, key_prefix, name, status, created_at, revoked_at
-	`, appID, hash, prefix, name).Scan(&k.ID, &k.ApplicationID, &k.Prefix, &k.Name, &k.Status, &k.CreatedAt, &k.RevokedAt)
+		RETURNING id, project_id, key_prefix, name, status, created_at, revoked_at
+	`, projectID, hash, prefix, name).Scan(&k.ID, &k.ProjectID, &k.Prefix, &k.Name, &k.Status, &k.CreatedAt, &k.RevokedAt)
 	return k, err
 }
 
-func (s *PG) RevokeKey(ctx context.Context, id int64) error {
+func (s *PG) RevokeToken(ctx context.Context, id int64) error {
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE api_keys SET status='revoked', revoked_at=now() WHERE id=$1 AND status='active'
+		UPDATE tokens SET status='revoked', revoked_at=now() WHERE id=$1 AND status='active'
 	`, id)
 	if err != nil {
 		return err
@@ -270,19 +270,19 @@ func (s *PG) RevokeKey(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (s *PG) ListEndUsers(ctx context.Context, appID int64, q string) ([]EndUserRow, error) {
+func (s *PG) ListEndUsers(ctx context.Context, projectID int64, q string) ([]EndUserRow, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT e.id, e.application_id, e.external_user_id, e.created_at,
+		SELECT e.id, e.project_id, e.external_user_id, e.created_at,
 		       COUNT(u.id),
 		       COALESCE(SUM(u.input_tokens),0)::bigint, COALESCE(SUM(u.output_tokens),0)::bigint, COALESCE(SUM(u.total_tokens),0)::bigint,
 		       COALESCE(SUM(u.cost),0)::float8
 		FROM end_users e
 		LEFT JOIN usage_records u ON u.end_user_id = e.id
-		WHERE e.application_id=$1 AND ($2='' OR e.external_user_id ILIKE '%' || $2 || '%')
+		WHERE e.project_id=$1 AND ($2='' OR e.external_user_id ILIKE '%' || $2 || '%')
 		GROUP BY e.id
 		ORDER BY COUNT(u.id) DESC, e.id
 		LIMIT 200
-	`, appID, q)
+	`, projectID, q)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +290,7 @@ func (s *PG) ListEndUsers(ctx context.Context, appID int64, q string) ([]EndUser
 	var out []EndUserRow
 	for rows.Next() {
 		var e EndUserRow
-		if err := rows.Scan(&e.ID, &e.ApplicationID, &e.ExternalUserID, &e.CreatedAt, &e.Requests, &e.InputTokens, &e.OutputTokens, &e.TotalTokens, &e.Cost); err != nil {
+		if err := rows.Scan(&e.ID, &e.ProjectID, &e.ExternalUserID, &e.CreatedAt, &e.Requests, &e.InputTokens, &e.OutputTokens, &e.TotalTokens, &e.Cost); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -303,11 +303,11 @@ func (s *PG) ListEndUsers(ctx context.Context, appID int64, q string) ([]EndUser
 
 func (s *PG) ListSessions(ctx context.Context, endUserID int64) ([]SessionRow, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT s.id, s.application_id, s.end_user_id, s.external_session_id, s.first_seen_at, s.last_seen_at,
+		SELECT s.id, s.project_id, s.end_user_id, s.external_session_id, s.first_seen_at, s.last_seen_at,
 		       COUNT(u.id), COALESCE(SUM(u.total_tokens),0)::bigint, COALESCE(SUM(u.cost),0)::float8
 		FROM sessions s
 		LEFT JOIN usage_records u
-		  ON u.application_id = s.application_id AND u.session_id = s.external_session_id
+		  ON u.project_id = s.project_id AND u.session_id = s.external_session_id
 		WHERE s.end_user_id=$1
 		GROUP BY s.id
 		ORDER BY s.last_seen_at DESC
@@ -319,7 +319,7 @@ func (s *PG) ListSessions(ctx context.Context, endUserID int64) ([]SessionRow, e
 	var out []SessionRow
 	for rows.Next() {
 		var row SessionRow
-		if err := rows.Scan(&row.ID, &row.ApplicationID, &row.EndUserID, &row.ExternalSessionID, &row.FirstSeenAt, &row.LastSeenAt, &row.Requests, &row.TotalTokens, &row.Cost); err != nil {
+		if err := rows.Scan(&row.ID, &row.ProjectID, &row.EndUserID, &row.ExternalSessionID, &row.FirstSeenAt, &row.LastSeenAt, &row.Requests, &row.TotalTokens, &row.Cost); err != nil {
 			return nil, err
 		}
 		out = append(out, row)
@@ -333,9 +333,9 @@ func (s *PG) ListSessions(ctx context.Context, endUserID int64) ([]SessionRow, e
 func (s *PG) GetSession(ctx context.Context, id int64) (SessionRow, error) {
 	var row SessionRow
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, application_id, end_user_id, external_session_id, first_seen_at, last_seen_at, 0, 0, 0
+		SELECT id, project_id, end_user_id, external_session_id, first_seen_at, last_seen_at, 0, 0, 0
 		FROM sessions WHERE id=$1
-	`, id).Scan(&row.ID, &row.ApplicationID, &row.EndUserID, &row.ExternalSessionID, &row.FirstSeenAt, &row.LastSeenAt, &row.Requests, &row.TotalTokens, &row.Cost)
+	`, id).Scan(&row.ID, &row.ProjectID, &row.EndUserID, &row.ExternalSessionID, &row.FirstSeenAt, &row.LastSeenAt, &row.Requests, &row.TotalTokens, &row.Cost)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SessionRow{}, ErrNotFound
 	}
@@ -344,9 +344,9 @@ func (s *PG) GetSession(ctx context.Context, id int64) (SessionRow, error) {
 
 func (s *PG) ListProviders(ctx context.Context) ([]Provider, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, protocol_family, supports_responses, base_url, api_key_enc,
+		SELECT id, name, protocol_family, supports_responses, base_url, upstream_key_enc,
 		       timeout_first_byte_ms, timeout_idle_ms, timeout_total_ms, status
-		FROM model_providers ORDER BY id
+		FROM providers ORDER BY id
 	`)
 	if err != nil {
 		return nil, err
@@ -377,15 +377,15 @@ func scanProvider(box *cryptox.Box, row pgx.Row) (Provider, error) {
 	if box != nil && len(enc) > 0 {
 		plain, _ = box.Open(enc)
 	}
-	p.APIKeyMasked = cryptox.Mask(plain)
+	p.UpstreamKeyMasked = cryptox.Mask(plain)
 	return p, nil
 }
 
 func (s *PG) CreateProvider(ctx context.Context, in ProviderInput) (Provider, error) {
-	if in.APIKey == "" {
+	if in.UpstreamKey == "" {
 		return Provider{}, fmt.Errorf("api key is required")
 	}
-	enc, err := s.box.Seal(in.APIKey)
+	enc, err := s.box.Seal(in.UpstreamKey)
 	if err != nil {
 		return Provider{}, err
 	}
@@ -393,10 +393,10 @@ func (s *PG) CreateProvider(ctx context.Context, in ProviderInput) (Provider, er
 		in.Status = "active"
 	}
 	p, err := scanProvider(s.box, s.pool.QueryRow(ctx, `
-		INSERT INTO model_providers (name, protocol_family, supports_responses, base_url, api_key_enc,
+		INSERT INTO providers (name, protocol_family, supports_responses, base_url, upstream_key_enc,
 			timeout_first_byte_ms, timeout_idle_ms, timeout_total_ms, status)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-		RETURNING id, name, protocol_family, supports_responses, base_url, api_key_enc,
+		RETURNING id, name, protocol_family, supports_responses, base_url, upstream_key_enc,
 		          timeout_first_byte_ms, timeout_idle_ms, timeout_total_ms, status
 	`, in.Name, in.ProtocolFamily, in.SupportsResponses, in.BaseURL, enc, in.TimeoutFirstByteMs, in.TimeoutIdleMs, in.TimeoutTotalMs, in.Status))
 	return p, err
@@ -404,15 +404,15 @@ func (s *PG) CreateProvider(ctx context.Context, in ProviderInput) (Provider, er
 
 func (s *PG) UpdateProvider(ctx context.Context, id int64, in ProviderInput) (Provider, error) {
 	var enc []byte
-	err := s.pool.QueryRow(ctx, `SELECT api_key_enc FROM model_providers WHERE id=$1`, id).Scan(&enc)
+	err := s.pool.QueryRow(ctx, `SELECT upstream_key_enc FROM providers WHERE id=$1`, id).Scan(&enc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Provider{}, ErrNotFound
 	}
 	if err != nil {
 		return Provider{}, err
 	}
-	if in.APIKey != "" {
-		enc, err = s.box.Seal(in.APIKey)
+	if in.UpstreamKey != "" {
+		enc, err = s.box.Seal(in.UpstreamKey)
 		if err != nil {
 			return Provider{}, err
 		}
@@ -421,11 +421,11 @@ func (s *PG) UpdateProvider(ctx context.Context, id int64, in ProviderInput) (Pr
 		in.Status = "active"
 	}
 	p, err := scanProvider(s.box, s.pool.QueryRow(ctx, `
-		UPDATE model_providers
-		SET name=$2, protocol_family=$3, supports_responses=$4, base_url=$5, api_key_enc=$6,
+		UPDATE providers
+		SET name=$2, protocol_family=$3, supports_responses=$4, base_url=$5, upstream_key_enc=$6,
 		    timeout_first_byte_ms=$7, timeout_idle_ms=$8, timeout_total_ms=$9, status=$10, updated_at=now()
 		WHERE id=$1
-		RETURNING id, name, protocol_family, supports_responses, base_url, api_key_enc,
+		RETURNING id, name, protocol_family, supports_responses, base_url, upstream_key_enc,
 		          timeout_first_byte_ms, timeout_idle_ms, timeout_total_ms, status
 	`, id, in.Name, in.ProtocolFamily, in.SupportsResponses, in.BaseURL, enc, in.TimeoutFirstByteMs, in.TimeoutIdleMs, in.TimeoutTotalMs, in.Status))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -442,7 +442,7 @@ func (s *PG) DeleteProvider(ctx context.Context, id int64) error {
 	if n > 0 {
 		return ErrConflict
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM model_providers WHERE id=$1`, id)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM providers WHERE id=$1`, id)
 	if err != nil {
 		return err
 	}
@@ -490,7 +490,7 @@ func (s *PG) ListAdminModels(ctx context.Context) ([]Model, error) {
 func (s *PG) routesOf(ctx context.Context, modelID int64) ([]ModelRoute, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT r.id, r.provider_id, p.name, r.upstream_model, r.priority, r.status
-		FROM model_routes r JOIN model_providers p ON p.id = r.provider_id
+		FROM model_routes r JOIN providers p ON p.id = r.provider_id
 		WHERE r.model_id=$1 ORDER BY r.priority, r.id
 	`, modelID)
 	if err != nil {
@@ -656,7 +656,7 @@ func (s *PG) ListUsage(ctx context.Context, f UsageFilter) ([]UsageRow, int64, e
 	}
 	qargs := append(append([]any{}, args...), f.Limit, f.Offset)
 	rows, err := s.pool.Query(ctx, `
-		SELECT u.id, u.request_id, u.protocol, u.application_id, COALESCE(a.name,''),
+		SELECT u.id, u.request_id, u.protocol, u.project_id, COALESCE(a.name,''),
 		       u.end_user_id, COALESCE(e.external_user_id,''), u.session_id, u.model_alias,
 		       u.provider, u.upstream_model, u.upstream_request_id, u.is_stream, u.status, u.error_code,
 		       u.http_status, u.client_disconnected, u.retry_count, u.finish_reason,
@@ -665,7 +665,7 @@ func (s *PG) ListUsage(ctx context.Context, f UsageFilter) ([]UsageRow, int64, e
 		       u.total_duration_ms, u.chunk_gap_avg_ms, u.chunk_gap_max_ms,
 		       u.input_price, u.output_price, u.cost, u.tenant_id, u.created_at
 		FROM usage_records u
-		LEFT JOIN applications a ON a.id = u.application_id
+		LEFT JOIN projects a ON a.id = u.project_id
 		LEFT JOIN end_users e ON e.id = u.end_user_id
 		`+where+`
 		ORDER BY u.created_at DESC, u.id DESC
@@ -690,7 +690,7 @@ func (s *PG) ListUsage(ctx context.Context, f UsageFilter) ([]UsageRow, int64, e
 
 func (s *PG) GetUsage(ctx context.Context, id int64) (UsageRow, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT u.id, u.request_id, u.protocol, u.application_id, COALESCE(a.name,''),
+		SELECT u.id, u.request_id, u.protocol, u.project_id, COALESCE(a.name,''),
 		       u.end_user_id, COALESCE(e.external_user_id,''), u.session_id, u.model_alias,
 		       u.provider, u.upstream_model, u.upstream_request_id, u.is_stream, u.status, u.error_code,
 		       u.http_status, u.client_disconnected, u.retry_count, u.finish_reason,
@@ -699,7 +699,7 @@ func (s *PG) GetUsage(ctx context.Context, id int64) (UsageRow, error) {
 		       u.total_duration_ms, u.chunk_gap_avg_ms, u.chunk_gap_max_ms,
 		       u.input_price, u.output_price, u.cost, u.tenant_id, u.created_at
 		FROM usage_records u
-		LEFT JOIN applications a ON a.id = u.application_id
+		LEFT JOIN projects a ON a.id = u.project_id
 		LEFT JOIN end_users e ON e.id = u.end_user_id
 		WHERE u.id=$1
 	`, id)
@@ -716,7 +716,7 @@ func (s *PG) GetUsage(ctx context.Context, id int64) (UsageRow, error) {
 func scanUsage(row pgx.Row) (UsageRow, error) {
 	var u UsageRow
 	err := row.Scan(
-		&u.ID, &u.RequestID, &u.Protocol, &u.ApplicationID, &u.ApplicationName,
+		&u.ID, &u.RequestID, &u.Protocol, &u.ProjectID, &u.ProjectName,
 		&u.EndUserID, &u.ExternalUserID, &u.SessionID, &u.ModelAlias,
 		&u.Provider, &u.UpstreamModel, &u.UpstreamRequestID, &u.IsStream, &u.Status, &u.ErrorCode,
 		&u.HTTPStatus, &u.ClientDisconnected, &u.RetryCount, &u.FinishReason,
@@ -735,8 +735,8 @@ func usageWhere(f UsageFilter) (string, []any) {
 		args = append(args, v)
 		clauses = append(clauses, fmt.Sprintf(expr, len(args)))
 	}
-	if f.ApplicationID != nil {
-		add("u.application_id = $%d", *f.ApplicationID)
+	if f.ProjectID != nil {
+		add("u.project_id = $%d", *f.ProjectID)
 	}
 	if f.EndUserID != nil {
 		add("u.end_user_id = $%d", *f.EndUserID)

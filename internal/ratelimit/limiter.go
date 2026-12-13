@@ -58,18 +58,18 @@ func New(rdb redis.Cmdable, prefix string, window, tpmTTL, conTTL time.Duration,
 func (l *Limiter) SetNow(fn func() time.Time) { l.now = fn }
 
 type Lease struct {
-	lim        *Limiter
-	appID      int64
-	minute     int64
-	estimate   int64
-	didTPM     bool
-	didConc    bool
-	actual     atomic.Int64
-	known      atomic.Bool
-	once       sync.Once
-	stop       chan struct{}
-	requestID  string
-	degraded   bool
+	lim       *Limiter
+	projectID int64
+	minute    int64
+	estimate  int64
+	didTPM    bool
+	didConc   bool
+	actual    atomic.Int64
+	known     atomic.Bool
+	once      sync.Once
+	stop      chan struct{}
+	requestID string
+	degraded  bool
 }
 
 // SetActual 在拿到真实 usage 后调用。未知时不要调用，Release 会按预估值结算（少退）。
@@ -105,16 +105,16 @@ func (l *Lease) Release() {
 			didConc = "1"
 		}
 		err := releaseScript.Run(ctx, l.lim.rdb, []string{
-			l.lim.tpmKey(l.appID, l.minute),
-			l.lim.concKey(l.appID),
+			l.lim.tpmKey(l.projectID, l.minute),
+			l.lim.concKey(l.projectID),
 		}, delta, l.lim.conTTL.Milliseconds(), didTPM, didConc).Err()
 		if err != nil && !errors.Is(err, redis.Nil) {
-			l.lim.log.Warn("rate limit release failed", "request_id", l.requestID, "err", err, "app_id", l.appID)
+			l.lim.log.Warn("rate limit release failed", "request_id", l.requestID, "err", err, "project_id", l.projectID)
 		}
 	})
 }
 
-func (l *Limiter) Acquire(ctx context.Context, appID int64, limits Limits, estimate int64, requestID string) (*Lease, error) {
+func (l *Limiter) Acquire(ctx context.Context, projectID int64, limits Limits, estimate int64, requestID string) (*Lease, error) {
 	if estimate < 1 {
 		estimate = 1
 	}
@@ -122,15 +122,15 @@ func (l *Limiter) Acquire(ctx context.Context, appID int64, limits Limits, estim
 	minute := now.Unix() / 60
 	member := requestID + ":" + strconv.FormatInt(now.UnixNano(), 10)
 	lease := &Lease{
-		lim: l, appID: appID, minute: minute, estimate: estimate, requestID: requestID, stop: make(chan struct{}),
+		lim: l, projectID: projectID, minute: minute, estimate: estimate, requestID: requestID, stop: make(chan struct{}),
 	}
 	if limits.RPM <= 0 && limits.TPM <= 0 && limits.Concurrency <= 0 {
 		return lease, nil
 	}
 	res, err := acquireScript.Run(ctx, l.rdb, []string{
-		l.rpmKey(appID),
-		l.tpmKey(appID, minute),
-		l.concKey(appID),
+		l.rpmKey(projectID),
+		l.tpmKey(projectID, minute),
+		l.concKey(projectID),
 	},
 		now.UnixMilli(),
 		l.window.Milliseconds(),
@@ -144,7 +144,7 @@ func (l *Limiter) Acquire(ctx context.Context, appID int64, limits Limits, estim
 	).Slice()
 	if err != nil {
 		// Redis 故障降级为放行。并发和限流在这段时间失效，靠日志发现。
-		l.log.Warn("redis unavailable, rate limit degraded to allow", "request_id", requestID, "err", err, "app_id", appID)
+		l.log.Warn("redis unavailable, rate limit degraded to allow", "request_id", requestID, "err", err, "project_id", projectID)
 		lease.degraded = true
 		return lease, nil
 	}
@@ -184,7 +184,7 @@ func (l *Lease) heartbeat() {
 			return
 		case <-t.C:
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			err := l.lim.rdb.PExpire(ctx, l.lim.concKey(l.appID), l.lim.conTTL).Err()
+			err := l.lim.rdb.PExpire(ctx, l.lim.concKey(l.projectID), l.lim.conTTL).Err()
 			cancel()
 			if err != nil {
 				l.lim.log.Warn("concurrency ttl refresh failed", "request_id", l.requestID, "err", err)
@@ -193,18 +193,18 @@ func (l *Lease) heartbeat() {
 	}
 }
 
-func (l *Limiter) rpmKey(appID int64) string {
-	return l.prefix + "rpm:" + strconv.FormatInt(appID, 10)
+func (l *Limiter) rpmKey(projectID int64) string {
+	return l.prefix + "rpm:" + strconv.FormatInt(projectID, 10)
 }
-func (l *Limiter) tpmKey(appID, minute int64) string {
-	return l.prefix + "tpm:" + strconv.FormatInt(appID, 10) + ":" + strconv.FormatInt(minute, 10)
+func (l *Limiter) tpmKey(projectID, minute int64) string {
+	return l.prefix + "tpm:" + strconv.FormatInt(projectID, 10) + ":" + strconv.FormatInt(minute, 10)
 }
-func (l *Limiter) concKey(appID int64) string {
-	return l.prefix + "conc:" + strconv.FormatInt(appID, 10)
+func (l *Limiter) concKey(projectID int64) string {
+	return l.prefix + "conc:" + strconv.FormatInt(projectID, 10)
 }
 
-func (l *Limiter) Conc(ctx context.Context, appID int64) (int64, error) {
-	v, err := l.rdb.Get(ctx, l.concKey(appID)).Result()
+func (l *Limiter) Conc(ctx context.Context, projectID int64) (int64, error) {
+	v, err := l.rdb.Get(ctx, l.concKey(projectID)).Result()
 	if errors.Is(err, redis.Nil) {
 		return 0, nil
 	}
@@ -215,9 +215,9 @@ func (l *Limiter) Conc(ctx context.Context, appID int64) (int64, error) {
 	return n, nil
 }
 
-func (l *Limiter) TPM(ctx context.Context, appID int64) (int64, error) {
+func (l *Limiter) TPM(ctx context.Context, projectID int64) (int64, error) {
 	minute := l.now().Unix() / 60
-	v, err := l.rdb.Get(ctx, l.tpmKey(appID, minute)).Result()
+	v, err := l.rdb.Get(ctx, l.tpmKey(projectID, minute)).Result()
 	if errors.Is(err, redis.Nil) {
 		return 0, nil
 	}

@@ -61,11 +61,11 @@ export default function Models() {
           { title: "协议族", dataIndex: "protocol_family" },
           { title: "Responses", dataIndex: "supports_responses", render: (v) => v ? "支持" : "不支持" },
           { title: "地址", dataIndex: "base_url" },
-          { title: "Key", dataIndex: "api_key_masked" },
+          { title: "上游密钥", dataIndex: "upstream_key_masked" },
           { title: "状态", dataIndex: "status", render: (v) => <Tag>{v}</Tag> },
           { title: "", render: (_, row) => (
             <Space>
-              <Button size="small" onClick={() => { setProv(row); pform.setFieldsValue({ ...row, api_key: "" }); }}>编辑</Button>
+              <Button size="small" onClick={() => { setProv(row); pform.setFieldsValue({ ...row, upstream_key: "" }); }}>编辑</Button>
               <Button size="small" danger onClick={async () => {
                 try { await api(`/providers/${row.id}`, { method: "DELETE" }); load(); }
                 catch (e) { message.error(e.message); }
@@ -118,7 +118,7 @@ export default function Models() {
           </Form.Item>
           <Form.Item name="supports_responses" label="支持 Responses" valuePropName="checked"><Switch /></Form.Item>
           <Form.Item name="base_url" label="Base URL" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="api_key" label={prov?.id ? "API Key（留空则保持原值）" : "API Key"} rules={prov?.id ? [] : [{ required: true }]}><Input.Password /></Form.Item>
+          <Form.Item name="upstream_key" label={prov?.id ? "API Key（留空则保持原值）" : "API Key"} rules={prov?.id ? [] : [{ required: true }]}><Input.Password /></Form.Item>
           <Space>
             <Form.Item name="timeout_first_byte_ms" label="首包超时 ms"><InputNumber min={1} /></Form.Item>
             <Form.Item name="timeout_idle_ms" label="空闲超时 ms"><InputNumber min={1} /></Form.Item>

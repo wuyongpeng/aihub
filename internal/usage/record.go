@@ -7,7 +7,7 @@ import "time"
 type Record struct {
 	RequestID            string
 	Protocol             string
-	ApplicationID        *int64
+	ProjectID            *int64
 	EndUserID            *int64
 	SessionID            string
 	ModelAlias           string

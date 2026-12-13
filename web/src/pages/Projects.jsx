@@ -5,7 +5,7 @@ import { money, num, pct, when } from "../format";
 
 const empty = { name: "", description: "", status: "active", rpm_limit: 60, tpm_limit: 100000, concurrency_limit: 10 };
 
-export default function Apps() {
+export default function Projects() {
   const [items, setItems] = useState([]);
   const [err, setErr] = useState("");
   const [editing, setEditing] = useState(null);
@@ -15,15 +15,15 @@ export default function Apps() {
   const [keys, setKeys] = useState([]);
   const [plain, setPlain] = useState("");
 
-  const load = () => api("/applications").then((d) => setItems(d.items || [])).catch((e) => setErr(e.message));
+  const load = () => api("/projects").then((d) => setItems(d.items || [])).catch((e) => setErr(e.message));
   useEffect(() => { load(); }, []);
 
   const openApp = async (row) => {
     setOpen(row);
     setPlain("");
     const [st, ks] = await Promise.all([
-      api(`/applications/${row.id}/stats`, { query: { range: "today" } }),
-      api(`/applications/${row.id}/keys`),
+      api(`/projects/${row.id}/stats`, { query: { range: "today" } }),
+      api(`/projects/${row.id}/tokens`),
     ]);
     setStats(st);
     setKeys(ks.items || []);
@@ -33,10 +33,10 @@ export default function Apps() {
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>产品</h1>
-          <p>每个产品有自己的 API Key、RPM、TPM 和并发上限。0 表示不限制。</p>
+          <h1>项目</h1>
+          <p>每个项目有自己的令牌、RPM、TPM 和并发上限。0 表示不限制。</p>
         </div>
-        <Button type="primary" onClick={() => { setEditing({ ...empty }); form.setFieldsValue(empty); }}>新建产品</Button>
+        <Button type="primary" onClick={() => { setEditing({ ...empty }); form.setFieldsValue(empty); }}>新建项目</Button>
       </div>
       {err ? <Alert type="error" showIcon message={err} /> : null}
       <Table
@@ -55,7 +55,7 @@ export default function Apps() {
       />
 
       <Modal
-        title={editing?.id ? "编辑产品" : "新建产品"}
+        title={editing?.id ? "编辑项目" : "新建项目"}
         open={!!editing}
         onCancel={() => setEditing(null)}
         onOk={() => form.submit()}
@@ -66,8 +66,8 @@ export default function Apps() {
           layout="vertical"
           onFinish={async (v) => {
             try {
-              if (editing.id) await api(`/applications/${editing.id}`, { method: "PUT", body: { ...editing, ...v } });
-              else await api("/applications", { method: "POST", body: v });
+              if (editing.id) await api(`/projects/${editing.id}`, { method: "PUT", body: { ...editing, ...v } });
+              else await api("/projects", { method: "POST", body: v });
               setEditing(null);
               load();
             } catch (e) {
@@ -100,13 +100,13 @@ export default function Apps() {
           type="primary"
           style={{ marginBottom: 12 }}
           onClick={async () => {
-            const k = await api(`/applications/${open.id}/keys`, { method: "POST", body: { name: "新建" } });
+            const k = await api(`/projects/${open.id}/tokens`, { method: "POST", body: { name: "新建" } });
             setPlain(k.plaintext);
-            const ks = await api(`/applications/${open.id}/keys`);
+            const ks = await api(`/projects/${open.id}/tokens`);
             setKeys(ks.items || []);
           }}
         >
-          创建 API Key
+          创建令牌
         </Button>
         <Table
           size="small"
@@ -122,8 +122,8 @@ export default function Apps() {
               title: "",
               render: (_, row) => row.status === "active" ? (
                 <Button size="small" danger onClick={async () => {
-                  await api(`/api-keys/${row.id}/revoke`, { method: "POST" });
-                  const ks = await api(`/applications/${open.id}/keys`);
+                  await api(`/tokens/${row.id}/revoke`, { method: "POST" });
+                  const ks = await api(`/projects/${open.id}/tokens`);
                   setKeys(ks.items || []);
                 }}>吊销</Button>
               ) : null,

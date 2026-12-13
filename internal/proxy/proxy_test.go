@@ -284,16 +284,16 @@ func TestAnthropicUsageAndVersion(t *testing.T) {
 	defer up.Close()
 	rec := httptest.NewRecorder()
 	in := Input{
-		Context:   context.Background(),
-		Response:  rec,
-		Protocol:  "messages",
-		Body:      []byte(`{"model":"alias","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+		Context:    context.Background(),
+		Response:   rec,
+		Protocol:   "messages",
+		Body:       []byte(`{"model":"alias","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
 		ModelAlias: "alias",
-		RequestID: "req-ant",
-		Header:    http.Header{"Anthropic-Version": []string{"2023-06-01"}},
+		RequestID:  "req-ant",
+		Header:     http.Header{"Anthropic-Version": []string{"2023-06-01"}},
 		Routes: []Route{{
 			ProviderID: 1, ProviderName: "anth", ProtocolFamily: "anthropic",
-			BaseURL: up.URL, APIKey: "ant-key", UpstreamModel: "claude",
+			BaseURL: up.URL, UpstreamKey: "ant-key", UpstreamModel: "claude",
 			FirstByteTimeout: time.Second, IdleTimeout: time.Second, TotalTimeout: 2 * time.Second,
 		}},
 		Started:   time.Now(),
@@ -330,7 +330,7 @@ func TestResponsesUsage(t *testing.T) {
 		Body: []byte(`{"model":"alias","stream":true,"input":"hi"}`), ModelAlias: "alias", RequestID: "r",
 		Routes: []Route{{
 			ProviderID: 1, ProviderName: "oa", ProtocolFamily: "openai", SupportsResponses: true,
-			BaseURL: up.URL, APIKey: "k", UpstreamModel: "gpt",
+			BaseURL: up.URL, UpstreamKey: "k", UpstreamModel: "gpt",
 			FirstByteTimeout: time.Second, IdleTimeout: time.Second, TotalTimeout: time.Second,
 		}},
 		Started: time.Now(), Keepalive: time.Hour,
@@ -359,7 +359,7 @@ func TestResponsesToChatConversion(t *testing.T) {
 		Body: []byte(`{"model":"alias","input":"hello"}`), ModelAlias: "alias", RequestID: "conv",
 		Routes: []Route{{
 			ProviderID: 1, ProviderName: "oa", ProtocolFamily: "openai", SupportsResponses: false,
-			BaseURL: up.URL, APIKey: "k", UpstreamModel: "gpt",
+			BaseURL: up.URL, UpstreamKey: "k", UpstreamModel: "gpt",
 			FirstByteTimeout: time.Second, IdleTimeout: time.Second, TotalTimeout: time.Second,
 		}},
 		Started: time.Now(), Keepalive: time.Hour,
@@ -383,7 +383,7 @@ func TestConversionUnsupported(t *testing.T) {
 		Body: []byte(`{"model":"alias","input":"hello","tools":[{"type":"function"}]}`), ModelAlias: "alias", RequestID: "x",
 		Routes: []Route{{
 			ProviderID: 1, ProviderName: "oa", ProtocolFamily: "openai",
-			BaseURL: "http://127.0.0.1:1", APIKey: "k", UpstreamModel: "gpt",
+			BaseURL: "http://127.0.0.1:1", UpstreamKey: "k", UpstreamModel: "gpt",
 			FirstByteTimeout: time.Second, IdleTimeout: time.Second, TotalTimeout: time.Second,
 		}},
 		Started: time.Now(),
@@ -486,15 +486,15 @@ func (p *pipeResponse) Flush() {}
 func chatInput(t *testing.T, base string, w http.ResponseWriter, body string) Input {
 	t.Helper()
 	return Input{
-		Context:   context.Background(),
-		Response:  w,
-		Protocol:  "chat",
-		Body:      []byte(body),
+		Context:    context.Background(),
+		Response:   w,
+		Protocol:   "chat",
+		Body:       []byte(body),
 		ModelAlias: "alias",
-		RequestID: "req-1",
+		RequestID:  "req-1",
 		Routes: []Route{{
 			ProviderID: 1, ProviderName: "primary", ProtocolFamily: "openai",
-			BaseURL: base, APIKey: "k", UpstreamModel: "gpt-up",
+			BaseURL: base, UpstreamKey: "k", UpstreamModel: "gpt-up",
 			FirstByteTimeout: time.Second, IdleTimeout: time.Second, TotalTimeout: 2 * time.Second,
 		}},
 		Started:   time.Now(),

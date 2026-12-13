@@ -1,4 +1,4 @@
-// Package cryptox 用 AES-GCM 加密供应商 API Key。主密钥来自环境变量，不入库、不写死。
+// Package cryptox 用 AES-GCM 加密供应商上游密钥。主密钥来自环境变量，不入库、不写死。
 package cryptox
 
 import (

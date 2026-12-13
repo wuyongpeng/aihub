@@ -310,14 +310,14 @@ func boot(t *testing.T, h http.HandlerFunc, rpm, conc int) (*httptest.Server, *s
 
 func seed(base string, rpm, conc int) *store.Mem {
 	mem := store.NewMem()
-	mem.PutApp(store.Application{
+	mem.PutProject(store.Project{
 		ID: 1, Name: "Eva", Status: "active", RPMLimit: rpm, TPMLimit: 100000, Concurrency: conc,
 	}, auth.HashKey("sk-test"))
 	mem.PutModel(store.ResolvedModel{
 		ID: 1, Alias: "eva-chat", Protocols: []string{"chat"},
 		Routes: []store.Route{{
 			ProviderID: 1, ProviderName: "mock", ProtocolFamily: "openai",
-			BaseURL: base, APIKey: "k", UpstreamModel: "gpt",
+			BaseURL: base, UpstreamKey: "k", UpstreamModel: "gpt",
 			FirstByte: time.Second, Idle: time.Second, Total: 3 * time.Second,
 		}},
 	}, &store.Price{Input: 2, Output: 8})

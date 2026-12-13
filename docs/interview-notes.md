@@ -91,7 +91,7 @@ TPM 结算：`SetActual` 记下真实 token，`Release` 把差额补进窗口。
 
 ## Request-Id 透传
 
-位置：`internal/auth/keys.go` 的 `RequestID`，`gateway.handle` 开头写响应头，`proxy.applyHeaders` 写上游 `X-Request-Id`，`apierr` 写进错误体，`usage.Record.RequestID` 和 `slog` 的 `request_id` 字段。
+位置：`internal/auth/tokens.go` 的 `RequestID`，`gateway.handle` 开头写响应头，`proxy.applyHeaders` 写上游 `X-Request-Id`，`apierr` 写进错误体，`usage.Record.RequestID` 和 `slog` 的 `request_id` 字段。
 
 客户端的值优先。空、超过 128、含空格或不可打印字符时改用 UUID。日志从 `handle` 起就带这个字段，所以认证失败也能对上。
 
@@ -107,4 +107,4 @@ TPM 结算：`SetActual` 记下真实 token，`Release` 把差额补进窗口。
 
 位置：`internal/webui/spa.go`。
 
-没有对应文件、路径里也没有点号时，直接把 `index.html` 写回去，状态码 200。不要把请求改成 `/index.html` 再交给 `http.FileServer`：它会 301 到 `./`，浏览器访问 `/apps` 时会被送回 `/`。
+没有对应文件、路径里也没有点号时，直接把 `index.html` 写回去，状态码 200。不要把请求改成 `/index.html` 再交给 `http.FileServer`：它会 301 到 `./`，浏览器访问 `/projects` 时会被送回 `/`。

@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS admin_users (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS applications (
+CREATE TABLE IF NOT EXISTS projects (
     id BIGSERIAL PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
     description TEXT NOT NULL DEFAULT '',
@@ -26,9 +26,9 @@ CREATE TABLE IF NOT EXISTS applications (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS api_keys (
+CREATE TABLE IF NOT EXISTS tokens (
     id BIGSERIAL PRIMARY KEY,
-    application_id BIGINT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+    project_id BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     key_hash TEXT NOT NULL UNIQUE,
     key_prefix TEXT NOT NULL,
     name TEXT NOT NULL DEFAULT '',
@@ -37,42 +37,42 @@ CREATE TABLE IF NOT EXISTS api_keys (
     revoked_at TIMESTAMPTZ
 );
 
-CREATE INDEX IF NOT EXISTS idx_api_keys_app ON api_keys(application_id);
+CREATE INDEX IF NOT EXISTS idx_tokens_project ON tokens(project_id);
 
 CREATE TABLE IF NOT EXISTS end_users (
     id BIGSERIAL PRIMARY KEY,
-    application_id BIGINT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+    project_id BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     external_user_id TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (application_id, external_user_id)
+    UNIQUE (project_id, external_user_id)
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
     id BIGSERIAL PRIMARY KEY,
-    application_id BIGINT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+    project_id BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     end_user_id BIGINT REFERENCES end_users(id) ON DELETE SET NULL,
     external_session_id TEXT NOT NULL,
     first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (application_id, external_session_id)
+    UNIQUE (project_id, external_session_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(end_user_id);
 
-CREATE TABLE IF NOT EXISTS model_providers (
+CREATE TABLE IF NOT EXISTS providers (
     id BIGSERIAL PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
     protocol_family TEXT NOT NULL,
     supports_responses BOOLEAN NOT NULL DEFAULT false,
     base_url TEXT NOT NULL,
-    api_key_enc BYTEA NOT NULL,
+    upstream_key_enc BYTEA NOT NULL,
     timeout_first_byte_ms INT NOT NULL DEFAULT 30000,
     timeout_idle_ms INT NOT NULL DEFAULT 60000,
     timeout_total_ms INT NOT NULL DEFAULT 300000,
     status TEXT NOT NULL DEFAULT 'active',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT model_providers_family CHECK (protocol_family IN ('openai', 'anthropic'))
+    CONSTRAINT providers_family CHECK (protocol_family IN ('openai', 'anthropic'))
 );
 
 CREATE TABLE IF NOT EXISTS models (
@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS models (
 CREATE TABLE IF NOT EXISTS model_routes (
     id BIGSERIAL PRIMARY KEY,
     model_id BIGINT NOT NULL REFERENCES models(id) ON DELETE CASCADE,
-    provider_id BIGINT NOT NULL REFERENCES model_providers(id),
+    provider_id BIGINT NOT NULL REFERENCES providers(id),
     upstream_model TEXT NOT NULL,
     priority INT NOT NULL DEFAULT 100,
     status TEXT NOT NULL DEFAULT 'active'
@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS usage_records (
     id BIGSERIAL PRIMARY KEY,
     request_id TEXT NOT NULL,
     protocol TEXT NOT NULL,
-    application_id BIGINT REFERENCES applications(id) ON DELETE SET NULL,
+    project_id BIGINT REFERENCES projects(id) ON DELETE SET NULL,
     end_user_id BIGINT REFERENCES end_users(id) ON DELETE SET NULL,
     session_id TEXT,
     model_alias TEXT NOT NULL DEFAULT '',
@@ -143,8 +143,8 @@ CREATE TABLE IF NOT EXISTS usage_records (
 );
 
 CREATE INDEX IF NOT EXISTS idx_usage_created ON usage_records(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_usage_app_created ON usage_records(application_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_usage_project_created ON usage_records(project_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_usage_model_created ON usage_records(model_alias, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_usage_user ON usage_records(end_user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_usage_request ON usage_records(request_id);
-CREATE INDEX IF NOT EXISTS idx_usage_session ON usage_records(application_id, session_id);
+CREATE INDEX IF NOT EXISTS idx_usage_session ON usage_records(project_id, session_id);

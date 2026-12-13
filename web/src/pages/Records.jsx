@@ -4,7 +4,7 @@ import { api } from "../api";
 import { money, ms, num, when } from "../format";
 
 export default function Records() {
-  const [apps, setApps] = useState([]);
+  const [projects, setProjects] = useState([]);
   const [filters, setFilters] = useState({ limit: 20, offset: 0 });
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
@@ -12,7 +12,7 @@ export default function Records() {
   const [detail, setDetail] = useState(null);
 
   useEffect(() => {
-    api("/applications").then((d) => setApps(d.items || [])).catch(() => {});
+    api("/projects").then((d) => setProjects(d.items || [])).catch(() => {});
   }, []);
 
   const load = (f = filters) => {
@@ -20,7 +20,7 @@ export default function Records() {
       .then((d) => { setRows(d.items || []); setTotal(d.total || 0); })
       .catch((e) => setErr(e.message));
   };
-  useEffect(() => { load(filters); }, [filters.offset, filters.application_id, filters.protocol, filters.status, filters.model]);
+  useEffect(() => { load(filters); }, [filters.offset, filters.project_id, filters.protocol, filters.status, filters.model]);
 
   const set = (patch) => setFilters((f) => ({ ...f, ...patch, offset: 0 }));
 
@@ -34,7 +34,7 @@ export default function Records() {
       </div>
       {err ? <Alert type="error" showIcon message={err} style={{ marginBottom: 12 }} /> : null}
       <Space className="filters" wrap>
-        <Select allowClear placeholder="产品" style={{ width: 140 }} options={apps.map((a) => ({ value: a.id, label: a.name }))} onChange={(v) => set({ application_id: v })} />
+        <Select allowClear placeholder="项目" style={{ width: 140 }} options={projects.map((a) => ({ value: a.id, label: a.name }))} onChange={(v) => set({ project_id: v })} />
         <Select allowClear placeholder="协议" style={{ width: 140 }} options={["chat", "responses", "messages"].map((v) => ({ value: v, label: v }))} onChange={(v) => set({ protocol: v })} />
         <Select allowClear placeholder="状态" style={{ width: 120 }} options={["success", "error"].map((v) => ({ value: v, label: v }))} onChange={(v) => set({ status: v })} />
         <Select allowClear placeholder="模型" style={{ width: 160 }} options={["eva-chat", "eva-pro", "eva-legacy", "eva-failover", "mega-sonnet"].map((v) => ({ value: v, label: v }))} onChange={(v) => set({ model: v })} />
@@ -51,7 +51,7 @@ export default function Records() {
         }}
         columns={[
           { title: "时间", dataIndex: "created_at", render: when, width: 170 },
-          { title: "产品", dataIndex: "application_name" },
+          { title: "项目", dataIndex: "project_name" },
           { title: "用户", dataIndex: "external_user_id", render: (v) => v || "—" },
           { title: "协议", dataIndex: "protocol" },
           { title: "模型", dataIndex: "model_alias" },
@@ -66,7 +66,7 @@ export default function Records() {
         {detail ? (
           <Descriptions column={1} size="small">
             <Descriptions.Item label="协议">{detail.protocol}</Descriptions.Item>
-            <Descriptions.Item label="产品">{detail.application_name}</Descriptions.Item>
+            <Descriptions.Item label="项目">{detail.project_name}</Descriptions.Item>
             <Descriptions.Item label="用户">{detail.external_user_id || "—"}</Descriptions.Item>
             <Descriptions.Item label="会话">{detail.session_id || "—"}</Descriptions.Item>
             <Descriptions.Item label="模型">{detail.model_alias}</Descriptions.Item>

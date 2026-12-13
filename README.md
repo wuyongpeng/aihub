@@ -1,12 +1,12 @@
 # AI 网关
 
-一个单进程的轻量 AI 网关。产品用统一的 API Key 调用三种主流 LLM 协议，网关负责认证、限流、熔断、流式转发和用量记账。管理后台和网关在同一个二进制里。
+一个单进程的轻量 AI 网关。项目用统一的令牌调用三种主流 LLM 协议，网关负责认证、限流、熔断、流式转发和用量记账。管理后台和网关在同一个二进制里。
 
 ## 架构
 
 ```mermaid
 flowchart LR
-  subgraph clients [产品]
+  subgraph clients [项目]
     Eva[Eva]
     MEGA[MEGA]
   end
@@ -43,12 +43,12 @@ flowchart LR
 
 辅助接口：
 
-- `GET /v1/models`：需要产品 Key，返回当前可用的模型别名。
+- `GET /v1/models`：需要项目令牌，返回当前可用的模型别名。
 - `GET /healthz`：数据库不通返回 503。数据库通、Redis 不通返回 200，`status=degraded`。网关不因为 Redis 故障停服。
 
-产品可以带这些头：
+调用方可以带这些头：
 
-- `X-End-User-Id`：按 `(application_id, external_user_id)` 创建或关联终端用户。
+- `X-End-User-Id`：按 `(project_id, external_user_id)` 创建或关联终端用户。
 - `X-Session-Id`：会话维度统计。
 - `X-Request-Id`：可选。网关会回写响应头、错误体、上游请求头、用量记录和日志。不合法时改用 UUID。
 
@@ -108,9 +108,9 @@ TPM 在请求前按正文长度估算预占（rune 数 / 4，至少 1）。请�
 ## 设计决策
 
 - 一个模型别名可以挂多条 `model_routes`，按 `priority` 升序尝试。动态选路留在 Roadmap。
-- 应用 API Key 只存 SHA-256。供应商 Key 用 AES-GCM 加密，主密钥来自 `AIGW_MASTER_KEY`（32 字节的 hex、base64 或原始字节）。
+- 令牌只存 SHA-256。供应商上游密钥用 AES-GCM 加密，主密钥来自 `AIGW_MASTER_KEY`（32 字节的 hex、base64 或原始字节）。
 - 管理员会话是 HMAC cookie `aigw_session`，没有服务端 session 表。
-- 禁用的产品和吊销的 Key 都表现为 `invalid_api_key`，避免泄露产品是否存在。
+- 停用的项目和吊销的令牌都表现为 `invalid_api_key`，避免泄露项目是否存在。
 - 终端用户或会话写入失败只记日志，调用继续。
 - `base_url` 可以带或不带 `/v1`，拼接时去掉重复的 `/v1`。
 - `http.Server` 的 `WriteTimeout` 保持 0，长流式连接由三种业务超时控制。`ReadHeaderTimeout` 是 10 秒。
@@ -149,9 +149,9 @@ go run ./cmd/gateway admin create-user -username admin -password 'your-password'
 
 - 后台：<http://127.0.0.1:8080>
 - 用户名 `admin`，密码 `admin123`
-- 两个产品的 API Key 打印在 seed 的标准输出里，并写入 `dev/demo.env`（已 gitignore）
+- 两个项目的令牌打印在 seed 的标准输出里，并写入 `dev/demo.env`（已 gitignore）
 
-`make seed` 会重置演示产品和调用记录，也会把 admin 的密码设回 `admin123`。
+`make seed` 会重置演示项目和调用记录，也会把 admin 的密码设回 `admin123`。
 
 演示模型：
 

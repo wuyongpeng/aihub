@@ -46,7 +46,7 @@ type Route struct {
 	ProtocolFamily    string
 	SupportsResponses bool
 	BaseURL           string
-	APIKey            string
+	UpstreamKey       string
 	UpstreamModel     string
 	FirstByteTimeout  time.Duration
 	IdleTimeout       time.Duration
@@ -456,7 +456,7 @@ func applyHeaders(req *http.Request, in Input, plan Plan) {
 		family = "openai"
 	}
 	if family == "anthropic" {
-		req.Header.Set("x-api-key", plan.Route.APIKey)
+		req.Header.Set("x-api-key", plan.Route.UpstreamKey)
 		ver := ""
 		if in.Header != nil {
 			ver = in.Header.Get("anthropic-version")
@@ -465,8 +465,8 @@ func applyHeaders(req *http.Request, in Input, plan Plan) {
 			ver = "2023-06-01"
 		}
 		req.Header.Set("anthropic-version", ver)
-	} else if plan.Route.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+plan.Route.APIKey)
+	} else if plan.Route.UpstreamKey != "" {
+		req.Header.Set("Authorization", "Bearer "+plan.Route.UpstreamKey)
 	}
 	if in.ForwardMockHeaders && in.Header != nil {
 		for k, vs := range in.Header {

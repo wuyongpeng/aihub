@@ -13,32 +13,32 @@ type Mem struct {
 	mu      sync.Mutex
 	PingErr error
 
-	apps   map[int64]*Application
-	keys   map[string]int64
-	models map[string]*ResolvedModel
-	prices map[int64]Price
-	users  map[string]int64
-	nextU  int64
-	usage  []usage.Record
+	projects map[int64]*Project
+	keys     map[string]int64
+	models   map[string]*ResolvedModel
+	prices   map[int64]Price
+	users    map[string]int64
+	nextU    int64
+	usage    []usage.Record
 }
 
 func NewMem() *Mem {
 	return &Mem{
-		apps:   map[int64]*Application{},
-		keys:   map[string]int64{},
-		models: map[string]*ResolvedModel{},
-		prices: map[int64]Price{},
-		users:  map[string]int64{},
+		projects: map[int64]*Project{},
+		keys:     map[string]int64{},
+		models:   map[string]*ResolvedModel{},
+		prices:   map[int64]Price{},
+		users:    map[string]int64{},
 	}
 }
 
-func (m *Mem) PutApp(app Application, keyHash string) {
+func (m *Mem) PutProject(project Project, keyHash string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	cp := app
-	m.apps[app.ID] = &cp
+	cp := project
+	m.projects[project.ID] = &cp
 	if keyHash != "" {
-		m.keys[keyHash] = app.ID
+		m.keys[keyHash] = project.ID
 	}
 }
 
@@ -70,21 +70,21 @@ func (m *Mem) Authenticate(ctx context.Context, keyHash string) (*Principal, err
 	if !ok {
 		return nil, ErrNotFound
 	}
-	app := m.apps[id]
-	if app == nil || app.Status != "active" {
+	project := m.projects[id]
+	if project == nil || project.Status != "active" {
 		return nil, ErrNotFound
 	}
-	p := &Principal{ApplicationID: app.ID, Name: app.Name, KeyID: 1}
-	if app.TenantID != nil {
-		p.TenantID = *app.TenantID
+	p := &Principal{ProjectID: project.ID, Name: project.Name, TokenID: 1}
+	if project.TenantID != nil {
+		p.TenantID = *project.TenantID
 	}
 	return p, nil
 }
 
-func (m *Mem) UpsertEndUser(ctx context.Context, appID int64, externalID string) (int64, error) {
+func (m *Mem) UpsertEndUser(ctx context.Context, projectID int64, externalID string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	k := itoa(appID) + ":" + externalID
+	k := itoa(projectID) + ":" + externalID
 	if id, ok := m.users[k]; ok {
 		return id, nil
 	}
@@ -93,7 +93,7 @@ func (m *Mem) UpsertEndUser(ctx context.Context, appID int64, externalID string)
 	return m.nextU, nil
 }
 
-func (m *Mem) UpsertSession(ctx context.Context, appID int64, endUserID *int64, externalSessionID string) error {
+func (m *Mem) UpsertSession(ctx context.Context, projectID int64, endUserID *int64, externalSessionID string) error {
 	return nil
 }
 
@@ -127,14 +127,14 @@ func (m *Mem) CurrentPrice(ctx context.Context, modelID int64, at time.Time) (Pr
 	return p, ok, nil
 }
 
-func (m *Mem) Limits(ctx context.Context, appID int64) (Limits, error) {
+func (m *Mem) Limits(ctx context.Context, projectID int64) (Limits, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	app, ok := m.apps[appID]
+	project, ok := m.projects[projectID]
 	if !ok {
 		return Limits{}, ErrNotFound
 	}
-	return Limits{RPM: app.RPMLimit, TPM: app.TPMLimit, Concurrency: app.Concurrency}, nil
+	return Limits{RPM: project.RPMLimit, TPM: project.TPMLimit, Concurrency: project.Concurrency}, nil
 }
 
 func (m *Mem) InsertUsage(ctx context.Context, rows []usage.Record) error {

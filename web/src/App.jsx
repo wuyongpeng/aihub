@@ -4,7 +4,7 @@ import { Button, Layout, Menu, Spin } from "antd";
 import { api } from "./api";
 import Login from "./pages/Login";
 import Overview from "./pages/Overview";
-import Apps from "./pages/Apps";
+import Projects from "./pages/Projects";
 import Users from "./pages/Users";
 import Models from "./pages/Models";
 import Records from "./pages/Records";
@@ -13,7 +13,7 @@ const { Sider, Header, Content } = Layout;
 
 const items = [
   { key: "/", label: "总览" },
-  { key: "/apps", label: "产品" },
+  { key: "/projects", label: "项目" },
   { key: "/users", label: "用户与会话" },
   { key: "/models", label: "模型" },
   { key: "/records", label: "调用记录" },
@@ -39,7 +39,7 @@ function Shell() {
   return (
     <Layout style={{ minHeight: "100vh", background: "#f4f1ea" }}>
       <Sider width={216} style={{ background: "#1c2430" }}>
-        <div className="brand">AI 网关<span>产品 · 模型 · 用量</span></div>
+        <div className="brand">AI 网关<span>项目 · 模型 · 用量</span></div>
         <Menu
           theme="dark"
           mode="inline"
@@ -76,7 +76,7 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/" element={<Shell />}>
           <Route index element={<Overview />} />
-          <Route path="apps" element={<Apps />} />
+          <Route path="projects" element={<Projects />} />
           <Route path="users" element={<Users />} />
           <Route path="models" element={<Models />} />
           <Route path="records" element={<Records />} />

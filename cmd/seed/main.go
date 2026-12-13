@@ -54,15 +54,15 @@ func main() {
 		fatal(err)
 	}
 
-	eva, err := pg.CreateApplication(ctx, store.Application{
-		Name: "Eva", Description: "写作与对话产品", Status: "active",
+	eva, err := pg.CreateProject(ctx, store.Project{
+		Name: "Eva", Description: "写作与对话", Status: "active",
 		RPMLimit: 600, TPMLimit: 200000, Concurrency: 20,
 	})
 	if err != nil {
 		fatal(err)
 	}
-	mega, err := pg.CreateApplication(ctx, store.Application{
-		Name: "MEGA", Description: "代码与长上下文产品", Status: "active",
+	mega, err := pg.CreateProject(ctx, store.Project{
+		Name: "MEGA", Description: "代码与长上下文", Status: "active",
 		RPMLimit: 300, TPMLimit: 100000, Concurrency: 10,
 	})
 	if err != nil {
@@ -75,13 +75,13 @@ func main() {
 	if _, err := makeKey(ctx, pg, eva.ID, "旧密钥"); err != nil {
 		fatal(err)
 	}
-	keys, err := pg.ListKeys(ctx, eva.ID)
+	keys, err := pg.ListTokens(ctx, eva.ID)
 	if err != nil {
 		fatal(err)
 	}
 	for _, k := range keys {
 		if k.Name == "旧密钥" {
-			if err := pg.RevokeKey(ctx, k.ID); err != nil {
+			if err := pg.RevokeToken(ctx, k.ID); err != nil {
 				fatal(err)
 			}
 		}
@@ -93,7 +93,7 @@ func main() {
 
 	openai, err := pg.CreateProvider(ctx, store.ProviderInput{
 		Name: "mock-openai", ProtocolFamily: "openai", SupportsResponses: true,
-		BaseURL: "http://127.0.0.1:9090", APIKey: "sk-mock-openai",
+		BaseURL: "http://127.0.0.1:9090", UpstreamKey: "sk-mock-openai",
 		TimeoutFirstByteMs: 30000, TimeoutIdleMs: 60000, TimeoutTotalMs: 300000, Status: "active",
 	})
 	if err != nil {
@@ -101,7 +101,7 @@ func main() {
 	}
 	backup, err := pg.CreateProvider(ctx, store.ProviderInput{
 		Name: "mock-openai-backup", ProtocolFamily: "openai", SupportsResponses: false,
-		BaseURL: "http://127.0.0.1:9090", APIKey: "sk-mock-backup",
+		BaseURL: "http://127.0.0.1:9090", UpstreamKey: "sk-mock-backup",
 		TimeoutFirstByteMs: 30000, TimeoutIdleMs: 60000, TimeoutTotalMs: 300000, Status: "active",
 	})
 	if err != nil {
@@ -109,7 +109,7 @@ func main() {
 	}
 	anthropic, err := pg.CreateProvider(ctx, store.ProviderInput{
 		Name: "mock-anthropic", ProtocolFamily: "anthropic",
-		BaseURL: "http://127.0.0.1:9090", APIKey: "sk-mock-anthropic",
+		BaseURL: "http://127.0.0.1:9090", UpstreamKey: "sk-mock-anthropic",
 		TimeoutFirstByteMs: 30000, TimeoutIdleMs: 60000, TimeoutTotalMs: 300000, Status: "active",
 	})
 	if err != nil {
@@ -166,11 +166,11 @@ func main() {
 		UPDATE sessions s SET
 			first_seen_at = COALESCE((
 				SELECT MIN(created_at) FROM usage_records u
-				WHERE u.application_id = s.application_id AND u.session_id = s.external_session_id
+				WHERE u.project_id = s.project_id AND u.session_id = s.external_session_id
 			), s.first_seen_at),
 			last_seen_at = COALESCE((
 				SELECT MAX(created_at) FROM usage_records u
-				WHERE u.application_id = s.application_id AND u.session_id = s.external_session_id
+				WHERE u.project_id = s.project_id AND u.session_id = s.external_session_id
 			), s.last_seen_at)
 	`)
 	if err != nil {
@@ -189,12 +189,12 @@ func main() {
 	fmt.Printf("wrote  %s  (%d usage records)\n", *envPath, len(rows))
 }
 
-func makeKey(ctx context.Context, pg *store.PG, appID int64, name string) (string, error) {
+func makeKey(ctx context.Context, pg *store.PG, projectID int64, name string) (string, error) {
 	plain, prefix, hash, err := auth.NewKey()
 	if err != nil {
 		return "", err
 	}
-	if _, err := pg.InsertKey(ctx, appID, name, prefix, hash); err != nil {
+	if _, err := pg.InsertToken(ctx, projectID, name, prefix, hash); err != nil {
 		return "", err
 	}
 	return plain, nil
@@ -206,17 +206,17 @@ type person struct {
 	sessions []string
 }
 
-func seedUsers(ctx context.Context, pg *store.PG, appID int64, names []string) []person {
+func seedUsers(ctx context.Context, pg *store.PG, projectID int64, names []string) []person {
 	var out []person
 	for _, name := range names {
-		id, err := pg.UpsertEndUser(ctx, appID, name)
+		id, err := pg.UpsertEndUser(ctx, projectID, name)
 		if err != nil {
 			fatal(err)
 		}
 		var sessions []string
 		for _, n := range []string{"s1", "s2"} {
 			sid := fmt.Sprintf("%s-%s", name, n)
-			if err := pg.UpsertSession(ctx, appID, &id, sid); err != nil {
+			if err := pg.UpsertSession(ctx, projectID, &id, sid); err != nil {
 				fatal(err)
 			}
 			sessions = append(sessions, sid)
@@ -229,9 +229,9 @@ func seedUsers(ctx context.Context, pg *store.PG, appID int64, names []string) [
 func reset(ctx context.Context, pg *store.PG) error {
 	stmts := []string{
 		`DELETE FROM usage_records WHERE request_id LIKE 'demo-%'`,
-		`DELETE FROM applications WHERE name IN ('Eva', 'MEGA')`,
+		`DELETE FROM projects WHERE name IN ('Eva', 'MEGA')`,
 		`DELETE FROM models WHERE alias IN ('eva-chat', 'eva-pro', 'eva-legacy', 'mega-sonnet', 'eva-failover')`,
-		`DELETE FROM model_providers WHERE name IN ('mock-openai', 'mock-openai-backup', 'mock-anthropic')`,
+		`DELETE FROM providers WHERE name IN ('mock-openai', 'mock-openai-backup', 'mock-anthropic')`,
 	}
 	for _, q := range stmts {
 		if _, err := pg.Pool().Exec(ctx, q); err != nil {
@@ -244,7 +244,7 @@ func reset(ctx context.Context, pg *store.PG) error {
 type modelSpec struct {
 	alias, provider, upstream string
 	inPrice, outPrice         float64
-	app                       string
+	project                   string
 	protocol                  string
 }
 
@@ -265,17 +265,17 @@ func buildRecords(evaID, megaID int64, evaUsers, megaUsers []person) []usage.Rec
 		if i < 24 {
 			sp = catalog[3]
 		}
-		appID := evaID
+		projectID := evaID
 		people := evaUsers
-		if sp.app == "mega" {
-			appID = megaID
+		if sp.project == "mega" {
+			projectID = megaID
 			people = megaUsers
 		}
 		who := people[rng.Intn(len(people))]
 		rec := usage.Record{
 			RequestID:     fmt.Sprintf("demo-%04d", i),
 			Protocol:      sp.protocol,
-			ApplicationID: &appID,
+			ProjectID:     &projectID,
 			EndUserID:     &who.id,
 			SessionID:     who.sessions[rng.Intn(len(who.sessions))],
 			ModelAlias:    sp.alias,

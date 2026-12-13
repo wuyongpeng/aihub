@@ -157,7 +157,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			"http_status", rec.HTTPStatus,
 			"error_code", rec.ErrorCode,
 			"model", rec.ModelAlias,
-			"app_id", rec.ApplicationID,
+			"project_id", rec.ProjectID,
 			"duration_ms", rec.TotalDurationMs,
 			"stream", rec.IsStream,
 		)
@@ -178,7 +178,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
 		return
 	}
-	rec.ApplicationID = &principal.ApplicationID
+	rec.ProjectID = &principal.ProjectID
 	rec.TenantID = principal.TenantID
 
 	body, err := readBody(tw, r, s.maxBody)
@@ -203,7 +203,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			s.fail(tw, &rec, protocol, apierr.InvalidRequest, "X-End-User-Id is too long", reqID)
 			return
 		}
-		id, err := s.store.UpsertEndUser(r.Context(), principal.ApplicationID, ext)
+		id, err := s.store.UpsertEndUser(r.Context(), principal.ProjectID, ext)
 		if err != nil {
 			log.Warn("upsert end user", "err", err)
 		} else {
@@ -216,7 +216,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			return
 		}
 		rec.SessionID = sid
-		if err := s.store.UpsertSession(r.Context(), principal.ApplicationID, rec.EndUserID, sid); err != nil {
+		if err := s.store.UpsertSession(r.Context(), principal.ProjectID, rec.EndUserID, sid); err != nil {
 			log.Warn("upsert session", "err", err)
 		}
 	}
@@ -241,7 +241,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		return
 	}
 
-	limits, err := s.appLimits(r.Context(), principal.ApplicationID)
+	limits, err := s.projectLimits(r.Context(), principal.ProjectID)
 	if err != nil {
 		log.Error("load limits", "err", err)
 		s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
@@ -249,7 +249,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 	}
 	estimate := estimateTokens(body)
 	if s.limiter != nil {
-		lease, err = s.limiter.Acquire(r.Context(), principal.ApplicationID, ratelimit.Limits{
+		lease, err = s.limiter.Acquire(r.Context(), principal.ProjectID, ratelimit.Limits{
 			RPM: limits.RPM, TPM: limits.TPM, Concurrency: limits.Concurrency,
 		}, estimate, reqID)
 		if err != nil {
@@ -272,7 +272,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			ProtocolFamily:    rt.ProtocolFamily,
 			SupportsResponses: rt.SupportsResponses,
 			BaseURL:           rt.BaseURL,
-			APIKey:            rt.APIKey,
+			UpstreamKey:       rt.UpstreamKey,
 			UpstreamModel:     rt.UpstreamModel,
 			FirstByteTimeout:  rt.FirstByte,
 			IdleTimeout:       rt.Idle,
@@ -441,22 +441,22 @@ func (s *Server) model(ctx context.Context, alias string) (*store.ResolvedModel,
 	return m, price, nil
 }
 
-func (s *Server) appLimits(ctx context.Context, appID int64) (store.Limits, error) {
+func (s *Server) projectLimits(ctx context.Context, projectID int64) (store.Limits, error) {
 	if s.limitsTTL > 0 {
 		s.mu.Lock()
-		if c, ok := s.limits[appID]; ok && time.Now().Before(c.exp) {
+		if c, ok := s.limits[projectID]; ok && time.Now().Before(c.exp) {
 			s.mu.Unlock()
 			return c.lim, nil
 		}
 		s.mu.Unlock()
 	}
-	lim, err := s.store.Limits(ctx, appID)
+	lim, err := s.store.Limits(ctx, projectID)
 	if err != nil {
 		return store.Limits{}, err
 	}
 	if s.limitsTTL > 0 {
 		s.mu.Lock()
-		s.limits[appID] = limitCache{lim: lim, exp: time.Now().Add(s.limitsTTL)}
+		s.limits[projectID] = limitCache{lim: lim, exp: time.Now().Add(s.limitsTTL)}
 		s.mu.Unlock()
 	}
 	return lim, nil
