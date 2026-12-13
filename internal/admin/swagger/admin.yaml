@@ -236,7 +236,7 @@ paths:
   /catalog/models:
     get:
       summary: 模型广场
-      description: 只读目录。详情可含供应商名称、当前对外价格和该模型近 24 小时的连接状态、错误率与平均首包。响应不含供应商编号、上游模型、采购成本和路由优先级。
+      description: 只读目录。可按类型筛选。详情可含厂商、介绍、发布日期、当前对外价格和该模型近 24 小时的连接状态、错误率与平均首包。响应不含供应商编号、上游模型、采购成本和路由优先级。
       parameters:
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PageSize"
@@ -249,6 +249,9 @@ paths:
         - in: query
           name: endpoint
           schema: {type: string, enum: [chat, responses, messages]}
+        - in: query
+          name: category
+          schema: {type: string}
         - in: query
           name: q
           schema: {type: string}

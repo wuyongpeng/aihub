@@ -9,25 +9,35 @@ import (
 
 // PlazaModel 是模型广场的只读行。结构里不放供应商、上游模型、成本和优先级。
 type PlazaModel struct {
-	ID               int64    `json:"id"`
-	PublicID         string   `json:"public_id"`
-	DisplayName      string   `json:"display_name"`
-	Author           string   `json:"author"`
-	Status           string   `json:"status"`
-	Endpoints        []string `json:"endpoints"`
-	InputPrice       *float64 `json:"input_price"`
-	OutputPrice      *float64 `json:"output_price"`
-	CachedInputPrice *float64 `json:"cached_input_price,omitempty"`
-	ReasoningPrice   *float64 `json:"reasoning_price,omitempty"`
-	Currency         string   `json:"currency,omitempty"`
-	Alias            string   `json:"-"`
+	ID               int64      `json:"id"`
+	PublicID         string     `json:"public_id"`
+	DisplayName      string     `json:"display_name"`
+	Author           string     `json:"author"`
+	Status           string     `json:"status"`
+	Endpoints        []string   `json:"endpoints"`
+	InputPrice       *float64   `json:"input_price"`
+	OutputPrice      *float64   `json:"output_price"`
+	CachedInputPrice *float64   `json:"cached_input_price,omitempty"`
+	ReasoningPrice   *float64   `json:"reasoning_price,omitempty"`
+	Currency         string     `json:"currency,omitempty"`
+	Alias            string     `json:"-"`
+	Description      string     `json:"description"`
+	Category         string     `json:"category"`
+	ReleasedAt       *time.Time `json:"released_at"`
+	CreatedAt        time.Time  `json:"created_at"`
+	VendorURL        string     `json:"vendor_url"`
+	LogoURL          string     `json:"logo_url"`
+	ContextWindow    *int       `json:"context_window"`
+	Capabilities     []string   `json:"capabilities"`
 }
 
 func (s *PG) ListPlazaModels(ctx context.Context) ([]PlazaModel, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT m.id, COALESCE(NULLIF(m.public_id, ''), m.alias), m.alias,
 		       COALESCE(NULLIF(m.display_name, ''), m.alias), COALESCE(m.vendor, ''),
-		       m.status, m.client_protocols
+		       m.status, m.client_protocols, COALESCE(m.description, ''), COALESCE(m.category, ''),
+		       m.released_at, m.created_at, COALESCE(m.vendor_url, ''), COALESCE(m.logo_url, ''),
+		       m.context_window, COALESCE(m.capabilities, '{}')
 		FROM models m
 		ORDER BY m.id`)
 	if err != nil {
@@ -37,8 +47,11 @@ func (s *PG) ListPlazaModels(ctx context.Context) ([]PlazaModel, error) {
 	var out []PlazaModel
 	for rows.Next() {
 		var m PlazaModel
-		if err := rows.Scan(&m.ID, &m.PublicID, &m.Alias, &m.DisplayName, &m.Author, &m.Status, &m.Endpoints); err != nil {
+		if err := rows.Scan(&m.ID, &m.PublicID, &m.Alias, &m.DisplayName, &m.Author, &m.Status, &m.Endpoints, &m.Description, &m.Category, &m.ReleasedAt, &m.CreatedAt, &m.VendorURL, &m.LogoURL, &m.ContextWindow, &m.Capabilities); err != nil {
 			return nil, err
+		}
+		if m.Capabilities == nil {
+			m.Capabilities = []string{}
 		}
 		if m.Status == "active" {
 			m.Status = "available"

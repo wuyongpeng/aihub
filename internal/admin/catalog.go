@@ -69,6 +69,7 @@ func (a *API) catalogModels(w http.ResponseWriter, r *http.Request) {
 	}
 	author := q.Get("author")
 	endpoint := q.Get("endpoint")
+	category := q.Get("category")
 	keyword := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	now := time.Now()
 	filtered := make([]map[string]any, 0, len(rows))
@@ -93,6 +94,9 @@ func (a *API) catalogModels(w http.ResponseWriter, r *http.Request) {
 		if author != "" && row.Author != author {
 			continue
 		}
+		if category != "" && row.Category != category {
+			continue
+		}
 		if endpoint != "" && !containsString(endpoints, endpoint) {
 			continue
 		}
@@ -108,6 +112,18 @@ func (a *API) catalogModels(w http.ResponseWriter, r *http.Request) {
 			"endpoints":    endpoints,
 			"input_price":  price.input,
 			"output_price": price.output,
+			"description":  row.Description,
+			"category":     row.Category,
+			"created_at":   row.CreatedAt,
+			"vendor_url":   row.VendorURL,
+			"logo_url":     row.LogoURL,
+			"capabilities": row.Capabilities,
+		}
+		if row.ReleasedAt != nil {
+			item["released_at"] = row.ReleasedAt
+		}
+		if row.ContextWindow != nil {
+			item["context_window"] = *row.ContextWindow
 		}
 		if price.currency != "" {
 			item["currency"] = price.currency

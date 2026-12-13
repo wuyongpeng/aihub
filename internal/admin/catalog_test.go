@@ -134,6 +134,15 @@ func TestCatalogHidesUpstreamFields(t *testing.T) {
 	if priceRow["state_text"] != "正常" {
 		t.Fatalf("quality %#v", priceRow)
 	}
+	if _, ok := wrap.Data.Items[0]["description"]; !ok {
+		t.Fatalf("description %#v", wrap.Data.Items[0])
+	}
+	filtered := rawCall(t, ts, userCookie, http.MethodGet, "/catalog/models?category=text&q="+modelName, nil)
+	filteredRaw, _ := io.ReadAll(filtered.Body)
+	filtered.Body.Close()
+	if filtered.StatusCode != 200 || strings.Contains(string(filteredRaw), "目录模型") {
+		t.Fatalf("category filter %d %s", filtered.StatusCode, filteredRaw)
+	}
 
 	all := rawCall(t, ts, userCookie, http.MethodGet, "/catalog/models?status=all&q="+modelName, nil)
 	allRaw, _ := io.ReadAll(all.Body)

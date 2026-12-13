@@ -50,8 +50,14 @@ function Bars({ rows }) {
   ));
 }
 
-const tone = { green: "#1f6f64", yellow: "#c48a1a", red: "#d4534a" };
 const dimName = { concurrency: "并发", rpm: "每分钟次数", tpm: "每分钟 Token", tpd: "今日 Token" };
+
+function usedTone(used, limit) {
+  const ratio = used / limit;
+  if (ratio > 0.8) return "#d4534a";
+  if (ratio >= 0.5) return "#d48806";
+  return "#1f6f64";
+}
 
 function LimitCards({ data, accountID, onAccount }) {
   const items = data?.items || [];
@@ -68,18 +74,34 @@ function LimitCards({ data, accountID, onAccount }) {
       {!items.length ? <p className="hint">{data?.empty || "暂无数据"}</p> : (
         <div className="limit-grid">
           {items.map((item) => {
-            const color = tone[item.status] || tone.green;
             const limit = Number(item.limit) || 0;
             const used = Number(item.used) || 0;
-            const pctUsed = limit > 0 ? Math.min(100, (used / limit) * 100) : 0;
+            const remaining = Number(item.remaining) || 0;
+            const name = dimName[item.dimension] || item.dimension;
+            if (limit <= 0) {
+              return (
+                <div className="limit-card" key={item.dimension}>
+                  <div>
+                    <div className="k">{name}</div>
+                    <p className="hint">{name}未设置上限。当前已用 {used}。</p>
+                  </div>
+                </div>
+              );
+            }
+            const color = usedTone(used, limit);
+            const pctUsed = Math.min(100, (used / limit) * 100);
             return (
               <div className="limit-card" key={item.dimension}>
-                <div className="limit-ring" style={{ background: `conic-gradient(${color} ${pctUsed}%, #e6ebe8 0)` }}>
-                  <div className="limit-ring-inner" style={{ color }}>{limit > 0 ? item.remaining : "—"}</div>
+                <div className="limit-ring" style={{ background: `conic-gradient(${color} ${pctUsed}%, #d5dbd8 0)` }}>
+                  <div className="limit-ring-inner">
+                    <strong style={{ color }}>{used}</strong>
+                    <span>已用</span>
+                  </div>
                 </div>
                 <div>
-                  <div className="k">{dimName[item.dimension] || item.dimension}</div>
-                  <p className="hint">{item.summary}</p>
+                  <div className="k">{name}</div>
+                  <p className="limit-nums">已用 {used} / 上限 {limit}</p>
+                  <p className="hint">剩余 {remaining}</p>
                 </div>
               </div>
             );

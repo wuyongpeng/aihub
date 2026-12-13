@@ -39,7 +39,29 @@ body { overflow-x: auto; }
 .limit-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .limit-card { display: flex; gap: 12px; align-items: center; min-width: 0; }
 .limit-ring { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; flex: none; }
-.limit-ring-inner { width: 52px; height: 52px; border-radius: 50%; background: #fff; display: grid; place-items: center; font-weight: 650; }
+.limit-ring-inner { width: 52px; height: 52px; border-radius: 50%; background: #fff; display: grid; place-items: center; line-height: 1.1; }
+.limit-ring-inner strong { font-size: 14px; }
+.limit-ring-inner span { font-size: 11px; color: #66706c; }
+.limit-nums { margin: 4px 0 0; font-size: 13px; }
+.plaza-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.plaza-chip { border: 1px solid #d5ddd9; background: #fff; border-radius: 999px; padding: 4px 12px; cursor: pointer; font: inherit; font-size: 13px; }
+.plaza-chip.active { background: #e7f3f1; color: #1f6f64; border-color: #c5ddd6; font-weight: 650; }
+.plaza-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.plaza-group { margin-bottom: 18px; }
+.plaza-group h2 { margin: 0 0 10px; font-size: 16px; }
+.plaza-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.plaza-card { display: block; width: 100%; text-align: left; background: #fff; border: 1px solid #e4eae7; border-radius: 14px; padding: 14px; min-width: 0; cursor: pointer; font: inherit; color: inherit; }
+.plaza-card h3 { margin: 8px 0 4px; font-size: 15px; }
+.plaza-mark { width: 36px; height: 36px; border-radius: 10px; background: #e7f3f1; color: #1f6f64; display: grid; place-items: center; font-weight: 700; overflow: hidden; }
+.plaza-mark img { width: 100%; height: 100%; object-fit: cover; }
+.plaza-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.drawer-hero { display: flex; gap: 12px; align-items: flex-start; }
+.drawer-hero h2 { margin: 0; font-size: 20px; }
+.drawer-card { background: #f7f8f7; border-radius: 12px; padding: 12px 14px; margin: 12px 0; }
+.drawer-card h3 { margin: 0 0 8px; font-size: 14px; }
+.access-row { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 8px; align-items: center; margin: 8px 0; font-size: 13px; }
+.access-row span:nth-child(2) { word-break: break-all; }
+@media (max-width: 1100px) { .plaza-grid { grid-template-columns: 1fr; } }
 .trace-flow { display: flex; flex-direction: column; gap: 10px; }
 .trace-node { border: 2px solid #8b9490; border-radius: 12px; background: #fff; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .trace-fail { margin: 6px 0 0; color: #8a3b36; }
