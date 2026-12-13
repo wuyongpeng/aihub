@@ -123,7 +123,16 @@ TPM 在请求前按正文长度估算预占（rune 数 / 4，至少 1）。请�
 
 ## 启动
 
-依赖：Go 1.25+、Node 20+、Docker。
+新环境用脚本部署。它不依赖 `make`，启动前会检查 Go、Node、密钥、PostgreSQL、Redis 和端口。
+
+```bash
+cp deploy.env.example dev/deploy.env
+# 编辑 dev/deploy.env，填入主密钥、登录密钥和管理员密码
+scripts/deploy.sh --check
+scripts/deploy.sh
+```
+
+本地演示仍然可以用 `make`：
 
 ```bash
 make deps          # postgres:16 与 redis:7，端口 5432 / 6379

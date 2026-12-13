@@ -16,6 +16,10 @@
 
 模型路由和当前价格缓存在进程内，时长是 `catalog_cache_ttl`，默认约 5 秒。保存新价格后，新请求最多约 5 秒生效。缓存按请求开始时间锁定版本，进行中的请求不改价。
 
+## 一键部署
+
+新环境执行 `scripts/deploy.sh`。`--check` 只校验。脚本会构建管理后台和网关，自动使用已有的 PostgreSQL、Redis 容器，并在缺少管理员时用 `ADMIN_PASSWORD` 创建。密钥从环境变量或 `dev/deploy.env` 读取。仓库里的演示密钥会被拒绝。
+
 ## 依赖发现
 
 `scripts/serve.sh` 和 `make run` 启动前会查看本机 Docker。已有 PostgreSQL 容器时使用该容器，已有 Redis 容器时使用该容器。停止的容器会先启动。容器没有把端口映射到宿主机时，Linux 上改用容器地址；其他系统会报错，因为宿主机进程连不上未映射的端口。显式设置的 `AIGW_DATABASE_DSN`、`AIGW_REDIS_ADDR` 优先。
