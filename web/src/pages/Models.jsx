@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Checkbox, DatePicker, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, message } from "antd";
+import { Alert, Button, Checkbox, DatePicker, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tooltip, message } from "antd";
 import dayjs from "dayjs";
 import { api } from "../api";
 import { when } from "../format";
@@ -146,10 +146,20 @@ export default function Models() {
                 <Button size="small" onClick={() => showDetail(row)}>详情</Button>
                 {row.status === "archived" ? (
                   <Button size="small" onClick={() => saveStatus(row, "disabled")}>恢复</Button>
+                ) : row.status === "active" ? (
+                  <Button size="small" onClick={() => saveStatus(row, "disabled")}>禁用</Button>
                 ) : (
-                  <Button size="small" onClick={() => saveStatus(row, row.status === "active" ? "disabled" : "active")}>
-                    {row.status === "active" ? "禁用" : "启用"}
-                  </Button>
+                  <Tooltip title={row.input_price == null || row.output_price == null ? "先填写售价才能启用" : ""}>
+                    <span>
+                      <Button
+                        size="small"
+                        disabled={row.input_price == null || row.output_price == null}
+                        onClick={() => saveStatus(row, "active")}
+                      >
+                        启用
+                      </Button>
+                    </span>
+                  </Tooltip>
                 )}
                 <Button size="small" onClick={() => open(row)}>编辑</Button>
                 <Button size="small" onClick={() => showPrices(row)}>价格</Button>
@@ -215,7 +225,11 @@ export default function Models() {
             <Select mode="multiple" options={["chat", "responses", "messages"].map((v) => ({ value: v, label: v }))} />
           </Form.Item>
           <Form.Item name="status" label="状态">
-            <Select options={[{ value: "active", label: "启用" }, { value: "disabled", label: "停用" }, { value: "archived", label: "已归档" }]} />
+            <Select options={[
+              { value: "active", label: "启用", disabled: model?.input_price == null || model?.output_price == null },
+              { value: "disabled", label: "停用" },
+              { value: "archived", label: "已归档" },
+            ]} />
           </Form.Item>
         </Form>
       </Drawer>
