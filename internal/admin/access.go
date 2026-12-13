@@ -28,6 +28,8 @@ func roleAllows(role, method, path string) bool {
 		return true
 	case p == "/models":
 		return method == http.MethodGet
+	case p == "/playground":
+		return method == http.MethodPost
 	case p == "/routing-policies":
 		return method == http.MethodGet
 	case p == "/routing-policies/self":

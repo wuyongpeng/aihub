@@ -3,7 +3,7 @@
 网关进程同时提供数据面、管理 API 和内嵌的管理界面。
 
 - 数据面：`GET /healthz`、`GET /v1/models`、`POST /v1/chat/completions`、`POST /v1/responses`、`POST /v1/messages`。
-- 管理面：`/admin/api/*`，登录态是 HMAC cookie。
+- 管理面：`/admin/api/*`，登录态是 HMAC cookie。游乐场 `POST /admin/api/playground` 用当前账号的令牌走数据面同一条路径，返回文本、原始响应，以及路由、兜底、用量和费用。
 - 界面：React 构建结果由 `internal/webui` 嵌入，刷新深链返回 `index.html`。
 
 ## 命名

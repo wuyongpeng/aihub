@@ -117,12 +117,27 @@ func (t *trackWriter) Flush() {
 }
 func (t *trackWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
 
+type consoleKey struct{}
+
+type consoleCall struct {
+	principal *store.Principal
+	record    *usage.Record
+}
+
+// HandleConsole 用控制台已经确认过的账号和令牌走同一条数据面路径。
+// 它仍然做路由、限流、转发、兜底和计费，只是不再读取 API Key。
+func (s *Server) HandleConsole(w http.ResponseWriter, r *http.Request, protocol string, principal *store.Principal, rec *usage.Record) {
+	call := &consoleCall{principal: principal, record: rec}
+	s.handle(w, r.WithContext(context.WithValue(r.Context(), consoleKey{}, call)), protocol)
+}
+
 func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string) {
 	started := time.Now()
 	reqID := auth.RequestID(r)
 	w.Header().Set("X-Request-Id", reqID)
 	tw := &trackWriter{ResponseWriter: w}
 	log := s.log.With("request_id", reqID, "protocol", protocol)
+	call, _ := r.Context().Value(consoleKey{}).(*consoleCall)
 
 	rec := usage.Record{
 		RequestID: reqID,
@@ -149,6 +164,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			}
 		}
 		rec.TotalDurationMs = time.Since(started).Milliseconds()
+		if call != nil && call.record != nil {
+			*call.record = rec
+		}
 		if s.usage != nil {
 			s.usage.Enqueue(rec)
 		}
@@ -164,20 +182,26 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		)
 	}()
 
-	key := auth.ExtractKey(r, protocol)
-	if key == "" {
-		s.fail(tw, &rec, protocol, apierr.InvalidAPIKey, "Invalid API key", reqID)
-		return
-	}
-	principal, err := s.store.Authenticate(r.Context(), auth.HashKey(key))
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
+	var principal *store.Principal
+	if call != nil && call.principal != nil {
+		principal = call.principal
+	} else {
+		key := auth.ExtractKey(r, protocol)
+		if key == "" {
 			s.fail(tw, &rec, protocol, apierr.InvalidAPIKey, "Invalid API key", reqID)
 			return
 		}
-		log.Error("auth lookup", "err", err)
-		s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
-		return
+		var err error
+		principal, err = s.store.Authenticate(r.Context(), auth.HashKey(key))
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				s.fail(tw, &rec, protocol, apierr.InvalidAPIKey, "Invalid API key", reqID)
+				return
+			}
+			log.Error("auth lookup", "err", err)
+			s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
+			return
+		}
 	}
 	rec.UserID = &principal.UserID
 	rec.TenantID = principal.TenantID

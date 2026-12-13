@@ -90,7 +90,7 @@ func main() {
 	gw.SetLimitsCache(cfg.RateLimit.ConfigCacheTTL)
 	adm := admin.New(pg, cfg.Security.CookieSecret, cfg.Server.PublicBaseURL, version.Version, func(ctx context.Context) error {
 		return rdb.Ping(ctx).Err()
-	})
+	}, gw)
 
 	r := chi.NewRouter()
 	gw.Routes(r)

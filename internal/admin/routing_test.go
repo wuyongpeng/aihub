@@ -47,7 +47,7 @@ func TestRoutingPoliciesDatabase(t *testing.T) {
 	})
 
 	secret := "routing-test-secret"
-	api := New(pg, secret, "http://127.0.0.1:8080", "0.2.0", func(context.Context) error { return nil })
+	api := New(pg, secret, "http://127.0.0.1:8080", "0.2.0", func(context.Context) error { return nil }, nil)
 	r := chi.NewRouter()
 	api.Routes(r)
 	ts := httptest.NewServer(r)

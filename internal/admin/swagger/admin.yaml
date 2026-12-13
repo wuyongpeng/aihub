@@ -238,6 +238,13 @@ paths:
       responses:
         "201": {description: 已创建}
         "409": {description: 区间重叠, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /playground:
+    post:
+      summary: 游乐场调试
+      description: 用当前登录账号的令牌走数据面同一条路径，返回模型文本、原始响应和路由、兜底、用量、费用。
+      responses:
+        "200": {description: 调试结果}
+        "400": {description: 参数或令牌不可用, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /usage-records:
     get:
       summary: 调用日志

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"aihub/internal/auth"
+	"aihub/internal/gateway"
 	"aihub/internal/store"
 
 	"github.com/go-chi/chi/v5"
@@ -29,10 +30,11 @@ type API struct {
 	publicBaseURL string
 	version       string
 	pingRedis     func(context.Context) error
+	gateway       *gateway.Server
 }
 
-func New(st *store.PG, secret, publicBaseURL, ver string, pingRedis func(context.Context) error) *API {
-	return &API{store: st, secret: secret, publicBaseURL: publicBaseURL, version: ver, pingRedis: pingRedis}
+func New(st *store.PG, secret, publicBaseURL, ver string, pingRedis func(context.Context) error, gw *gateway.Server) *API {
+	return &API{store: st, secret: secret, publicBaseURL: publicBaseURL, version: ver, pingRedis: pingRedis, gateway: gw}
 }
 
 func (a *API) Routes(r chi.Router) {
@@ -77,6 +79,7 @@ func (a *API) Routes(r chi.Router) {
 		r.Post("/models/{id}/prices", a.addPrice)
 		r.Get("/usage-records", a.listUsage)
 		r.Get("/usage-records/{id}", a.getUsage)
+		r.Post("/playground", a.playground)
 		r.Get("/routing-policies", a.listRouting)
 		r.Get("/routing-policies/global", a.getGlobalRouting)
 		r.Put("/routing-policies/global", a.putGlobalRouting)

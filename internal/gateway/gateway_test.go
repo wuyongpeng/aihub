@@ -389,6 +389,33 @@ func TestMissingModelUsesDefaultAndWrongModelDoesNotFallback(t *testing.T) {
 	}
 }
 
+func TestConsoleCallUsesGatewayPathWithoutAPIKey(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer k" {
+			t.Errorf("upstream auth %s", r.Header.Get("Authorization"))
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"console"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`))
+	}))
+	t.Cleanup(up.Close)
+	mem := seed(up.URL, 100, 5)
+	sk := &sink{}
+	gw := New(mem, nil, nil, sk, pinger{}, nil, time.Hour, 0, 1<<20, false)
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"eva-chat","messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	var got usage.Record
+	gw.HandleConsole(rec, req, "chat", &store.Principal{UserID: 1, Name: "user", TokenID: 9, ModelScopeMode: "all"}, &got)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "console") {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	if got.Status != "success" || got.Provider != "mock" || got.TokenID == nil || *got.TokenID != 9 || got.Cost == nil {
+		t.Fatalf("%+v", got)
+	}
+	if sk.last().RequestID == "" || sk.last().RequestID != got.RequestID {
+		t.Fatalf("usage not recorded: %+v", sk.last())
+	}
+}
+
 func serveMem(t *testing.T, mem *store.Mem) *httptest.Server {
 	t.Helper()
 	gw := New(mem, nil, nil, &sink{}, pinger{}, nil, time.Hour, 0, 1<<20, false)

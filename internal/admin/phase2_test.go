@@ -45,7 +45,7 @@ func TestAdminPhase2Database(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := "phase2-test-secret"
-	api := New(pg, secret, "http://127.0.0.1:8080", "0.2.0", func(context.Context) error { return nil })
+	api := New(pg, secret, "http://127.0.0.1:8080", "0.2.0", func(context.Context) error { return nil }, nil)
 	r := chi.NewRouter()
 	api.Routes(r)
 	ts := httptest.NewServer(r)
@@ -214,7 +214,7 @@ func TestUserRoleBlocksAdminAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := "phase2-test-secret"
-	api := New(pg, secret, "http://127.0.0.1:8080", "0.2.0", func(context.Context) error { return nil })
+	api := New(pg, secret, "http://127.0.0.1:8080", "0.2.0", func(context.Context) error { return nil }, nil)
 	r := chi.NewRouter()
 	api.Routes(r)
 	ts := httptest.NewServer(r)

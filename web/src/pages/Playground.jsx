@@ -1,5 +1,179 @@
-import { Planned } from "../ui";
+import React, { useEffect, useMemo, useState } from "react";
+import { Alert, Button, Input, Select, Switch, message } from "antd";
+import { api } from "../api";
+
+const protocols = [
+  { value: "chat", label: "Chat Completions" },
+  { value: "responses", label: "Responses" },
+  { value: "messages", label: "Messages" },
+];
+
+function modelID(row) {
+  return row.public_id || row.alias;
+}
+
+function buildBody(protocol, model, stream, system, prompt) {
+  const messages = [];
+  if (system.trim()) messages.push({ role: "system", content: system.trim() });
+  messages.push({ role: "user", content: prompt });
+  if (protocol === "responses") {
+    const body = { input: prompt, stream };
+    if (model) body.model = model;
+    if (system.trim()) body.instructions = system.trim();
+    return body;
+  }
+  if (protocol === "messages") {
+    const body = { max_tokens: 1024, messages: [{ role: "user", content: prompt }], stream };
+    if (model) body.model = model;
+    if (system.trim()) body.system = system.trim();
+    return body;
+  }
+  const body = { messages, stream };
+  if (model) body.model = model;
+  return body;
+}
+
+function show(value, suffix = "") {
+  if (value === null || value === undefined || value === "") return "—";
+  return `${value}${suffix}`;
+}
 
 export default function Playground() {
-  return <Planned title="游乐场" detail="聊天调试页尚未提供。" />;
+  const [models, setModels] = useState([]);
+  const [tokens, setTokens] = useState([]);
+  const [protocol, setProtocol] = useState("chat");
+  const [model, setModel] = useState();
+  const [tokenID, setTokenID] = useState();
+  const [stream, setStream] = useState(false);
+  const [system, setSystem] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [result, setResult] = useState(null);
+
+  useEffect(() => {
+    Promise.all([api("/models"), api("/tokens", { query: { page_size: 100, status: "active" } })])
+      .then(([m, t]) => {
+        setModels((m.items || []).filter((row) => row.status === "active"));
+        const items = t.items || [];
+        setTokens(items);
+        if (items[0]) setTokenID(items[0].id);
+      })
+      .catch((e) => setErr(e.message));
+  }, []);
+
+  const modelOptions = useMemo(() => models.map((row) => ({
+    value: modelID(row),
+    label: `${row.display_name || modelID(row)} · ${modelID(row)}`,
+  })), [models]);
+
+  const send = async () => {
+    if (!prompt.trim()) {
+      message.error("先写一条要发给网关的内容");
+      return;
+    }
+    setBusy(true);
+    setErr("");
+    try {
+      const data = await api("/playground", {
+        method: "POST",
+        body: {
+          protocol,
+          token_id: tokenID || 0,
+          body: buildBody(protocol, model, stream, system, prompt.trim()),
+        },
+      });
+      setResult(data);
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const debug = result?.debug || {};
+  const checks = result ? [
+    ["转发", debug.status === "success" ? "上游已返回" : (debug.error_code || "失败"), debug.status === "success"],
+    ["路由", debug.provider ? `${debug.provider} / ${debug.upstream_model || "—"}` : "没有打到上游", Boolean(debug.provider)],
+    ["兜底", debug.retry_count ? `切换了 ${debug.retry_count} 次` : "没有切换上游", true],
+    ["计费", debug.cost === null || debug.cost === undefined ? "本次没有算出费用" : `$${Number(debug.cost).toFixed(6)}`, debug.cost !== null && debug.cost !== undefined],
+    ["透传", `${result.protocol} · HTTP ${result.http_status}`, result.http_status < 500],
+  ] : [];
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <h1>游乐场</h1>
+          <p>网关调试控制台。请求走数据面同一条路径，用来核对转发、路由、兜底、计费和协议透传。</p>
+        </div>
+      </div>
+      {err ? <Alert type="error" showIcon message={err} style={{ marginBottom: 12 }} /> : null}
+      <div className="play-grid">
+        <div className="panel play-form">
+          <label>协议</label>
+          <Select value={protocol} options={protocols} onChange={setProtocol} />
+          <label>模型</label>
+          <Select
+            allowClear
+            showSearch
+            placeholder="留空则使用路由策略里的默认模型"
+            value={model}
+            options={modelOptions}
+            onChange={setModel}
+            optionFilterProp="label"
+          />
+          <label>令牌</label>
+          <Select
+            placeholder="使用当前账号的启用令牌"
+            value={tokenID}
+            options={tokens.map((row) => ({ value: row.id, label: `${row.name} · ${row.prefix}` }))}
+            onChange={setTokenID}
+          />
+          <label className="play-switch">
+            <span>流式</span>
+            <Switch checked={stream} onChange={setStream} />
+          </label>
+          <label>系统提示</label>
+          <Input.TextArea rows={3} value={system} onChange={(e) => setSystem(e.target.value)} placeholder="可选" />
+          <label>用户内容</label>
+          <Input.TextArea rows={8} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="发给网关的内容" />
+          <Button type="primary" loading={busy} onClick={send}>发送到网关</Button>
+        </div>
+        <div>
+          <div className="panel">
+            <h3>模型输出</h3>
+            <div className="play-output">{result ? (result.text || "这次没有解析出文本，请看原始响应。") : "发送后，这里显示网关返回的文本。"}</div>
+          </div>
+          <div className="panel">
+            <h3>网关核对</h3>
+            {result ? checks.map(([name, detail, ok]) => (
+              <div key={name} className="play-check">
+                <span>{name}</span>
+                <strong className={ok ? "ok" : "bad"}>{detail}</strong>
+              </div>
+            )) : <p className="hint">还没有请求。</p>}
+            {result ? (
+              <dl className="play-meta">
+                <div><dt>请求 ID</dt><dd>{show(result.request_id)}</dd></div>
+                <div><dt>请求模型</dt><dd>{show(debug.requested_model || "默认模型")}</dd></div>
+                <div><dt>对外模型</dt><dd>{show(debug.public_id || debug.model)}</dd></div>
+                <div><dt>排序</dt><dd>{show(debug.sort_strategy)}</dd></div>
+                <div><dt>输入 / 输出</dt><dd>{show(debug.input_tokens)} / {show(debug.output_tokens)}</dd></div>
+                <div><dt>售价</dt><dd>{show(debug.input_price)} / {show(debug.output_price)}</dd></div>
+                <div><dt>耗时</dt><dd>{show(debug.duration_ms, " ms")}</dd></div>
+                <div><dt>首字</dt><dd>{show(debug.gateway_ttft_ms, " ms")}</dd></div>
+                <div><dt>结束原因</dt><dd>{show(debug.finish_reason)}</dd></div>
+                <div><dt>令牌</dt><dd>{show(result.token_name)}</dd></div>
+              </dl>
+            ) : null}
+          </div>
+          <div className="panel">
+            <h3>原始响应</h3>
+            <pre className="play-raw">{result ? result.raw : ""}</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
