@@ -71,6 +71,27 @@ paths:
       summary: 当前管理员
       responses:
         "200": {description: 用户名}
+  /rate-limits:
+    get:
+      summary: 限流状态
+      parameters:
+        - in: query
+          name: account_id
+          schema: {type: integer}
+      responses:
+        "200": {description: 并发、RPM、TPM、TPD 的已用、上限、剩余、status 和说明}
+        "404": {description: 账号不存在或不属于当前用户, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /traces/{request_id}:
+    get:
+      summary: 错误调用链
+      parameters:
+        - name: request_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200": {description: 九个节点的中文结果、耗时、原因和建议}
+        "404": {description: 不存在、已超过保留期，或不属于当前账号, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /overview:
     get:
       summary: 总览

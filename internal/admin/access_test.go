@@ -36,6 +36,12 @@ func TestRoleAllows(t *testing.T) {
 	if !roleAllows("user", http.MethodGet, "/admin/api/gateway-endpoint") {
 		t.Fatal("endpoint")
 	}
+	if !roleAllows("user", http.MethodGet, "/admin/api/rate-limits") {
+		t.Fatal("rate limits")
+	}
+	if !roleAllows("user", http.MethodGet, "/admin/api/traces/abc") {
+		t.Fatal("trace")
+	}
 	if !roleAllows("user", http.MethodGet, "/admin/api/routing-policies") {
 		t.Fatal("routing list")
 	}

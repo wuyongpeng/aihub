@@ -45,6 +45,9 @@ ratelimit:
   window: 60s
   # TPM 预占 key 的存活时间，需要盖住窗口本身，方便请求跨窗口后结算。
   tpm_ttl: 2m
+  # 剩余比例不低于 remain_green 为绿色，不低于 remain_yellow 为黄色，否则红色。
+  remain_green: 0.30
+  remain_yellow: 0.10
 
 catalog_cache_ttl: 5s
 

@@ -35,7 +35,18 @@ body { overflow-x: auto; }
 }
 .brand-name { font-size: 16px; font-weight: 680; letter-spacing: -0.02em; }
 
-.page { padding: 20px 24px 40px; }
+.page { padding: 20px 24px 40px; max-width: 1280px; }
+.limit-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.limit-card { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.limit-ring { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+.limit-ring-inner { width: 52px; height: 52px; border-radius: 50%; background: #fff; display: grid; place-items: center; font-weight: 650; }
+.trace-flow { display: flex; flex-direction: column; gap: 10px; }
+.trace-node { border: 2px solid #8b9490; border-radius: 12px; background: #fff; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.trace-fail { margin: 6px 0 0; color: #8a3b36; }
+.trace-model { border-bottom: 1px dashed currentColor; cursor: default; }
+@media (max-width: 1280px) {
+  .limit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 16px; }
 .page-head h1 { margin: 0; font-size: 22px; font-weight: 650; }
 .page-head p { margin: 4px 0 0; color: #66706c; }

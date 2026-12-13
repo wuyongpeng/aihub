@@ -117,6 +117,14 @@ func (r *Recorder) loop() {
 		if err != nil {
 			r.dropped.Add(int64(len(buf)))
 			r.log.Error("usage batch insert failed", "err", err, "count", len(buf))
+		} else if traces, ok := r.store.(interface {
+			InsertTraces(context.Context, []Record) error
+		}); ok {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			if err := traces.InsertTraces(ctx, buf); err != nil {
+				r.log.Error("trace insert failed", "err", err, "count", len(buf))
+			}
+			cancel()
 		}
 		buf = buf[:0]
 	}

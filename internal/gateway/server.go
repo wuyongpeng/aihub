@@ -138,6 +138,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 	tw := &trackWriter{ResponseWriter: w}
 	log := s.log.With("request_id", reqID, "protocol", protocol)
 	call, _ := r.Context().Value(consoleKey{}).(*consoleCall)
+	stages := usage.NewTraceBuilder()
+	stages.Begin("receive")
 
 	rec := usage.Record{
 		RequestID: reqID,
@@ -167,6 +169,16 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		if call != nil && call.record != nil {
 			*call.record = rec
 		}
+		stages.Begin("finish")
+		if rec.Status == "success" {
+			stages.Pass("finish")
+		} else {
+			stages.Fail("finish", rec.ErrorCode)
+		}
+		rec.Trace = &usage.TraceDoc{
+			RequestID: reqID, UserID: rec.UserID, TokenID: rec.TokenID, Status: rec.Status, ErrorCode: rec.ErrorCode,
+			Provider: rec.Provider, UpstreamModel: rec.UpstreamModel, Stages: stages.Stages(), CreatedAt: started,
+		}
 		if s.usage != nil {
 			s.usage.Enqueue(rec)
 		}
@@ -182,12 +194,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		)
 	}()
 
+	stages.Begin("auth")
 	var principal *store.Principal
 	if call != nil && call.principal != nil {
 		principal = call.principal
 	} else {
 		key := auth.ExtractKey(r, protocol)
 		if key == "" {
+			stages.Fail("auth", apierr.InvalidAPIKey)
 			s.fail(tw, &rec, protocol, apierr.InvalidAPIKey, "Invalid API key", reqID)
 			return
 		}
@@ -195,10 +209,12 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		principal, err = s.store.Authenticate(r.Context(), auth.HashKey(key))
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
+				stages.Fail("auth", apierr.InvalidAPIKey)
 				s.fail(tw, &rec, protocol, apierr.InvalidAPIKey, "Invalid API key", reqID)
 				return
 			}
 			log.Error("auth lookup", "err", err)
+			stages.Fail("auth", apierr.Internal)
 			s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
 			return
 		}
@@ -210,28 +226,38 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 
 	body, err := readBody(tw, r, s.maxBody)
 	if err != nil {
+		stages.Fail("receive", apierr.InvalidRequest)
+		stages.Fail("auth", apierr.InvalidRequest)
 		s.fail(tw, &rec, protocol, apierr.InvalidRequest, "invalid request body", reqID)
 		return
 	}
 	modelName, stream, ok := parseModel(body)
 	if !ok {
+		stages.Fail("receive", apierr.InvalidRequest)
+		stages.Fail("auth", apierr.InvalidRequest)
 		s.fail(tw, &rec, protocol, apierr.InvalidRequest, "request body must be JSON", reqID)
 		return
 	}
+	stages.Pass("receive")
 	rec.IsStream = stream
 	if principal.Expired(time.Now()) {
+		stages.Fail("auth", apierr.InvalidAPIKey)
 		s.fail(tw, &rec, protocol, apierr.InvalidAPIKey, "Invalid API key", reqID)
 		return
 	}
 	decision, err := s.store.EffectiveRouting(r.Context(), principal.UserID)
 	if err != nil {
 		log.Error("routing policy", "err", err)
+		stages.Fail("auth", apierr.Internal)
 		s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
 		return
 	}
 	rec.SortStrategy = decision.AppliedSort
 	if modelName == "" {
 		if decision.ModelAlias == "" || decision.ModelStatus != "active" {
+			stages.Pass("auth")
+			stages.Begin("resolve")
+			stages.Fail("resolve", apierr.ModelNotFound)
 			s.fail(tw, &rec, protocol, apierr.ModelNotFound, "Model not found", reqID)
 			return
 		}
@@ -240,12 +266,16 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 	rec.RequestedModel = modelName
 	rec.ModelAlias = modelName
 	if !principal.ModelAllowed(modelName) {
+		stages.Fail("auth", apierr.InvalidAPIKey)
 		s.fail(tw, &rec, protocol, apierr.InvalidAPIKey, "Invalid API key", reqID)
 		return
 	}
+	stages.Pass("auth")
+	stages.Begin("resolve")
 
 	if ext := r.Header.Get("X-End-User-Id"); ext != "" {
 		if len(ext) > 128 {
+			stages.Fail("resolve", apierr.InvalidRequest)
 			s.fail(tw, &rec, protocol, apierr.InvalidRequest, "X-End-User-Id is too long", reqID)
 			return
 		}
@@ -258,6 +288,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 	}
 	if sid := r.Header.Get("X-Session-Id"); sid != "" {
 		if len(sid) > 128 {
+			stages.Fail("resolve", apierr.InvalidRequest)
 			s.fail(tw, &rec, protocol, apierr.InvalidRequest, "X-Session-Id is too long", reqID)
 			return
 		}
@@ -270,10 +301,12 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 	resolved, price, err := s.model(r.Context(), modelName)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
+			stages.Fail("resolve", apierr.ModelNotFound)
 			s.fail(tw, &rec, protocol, apierr.ModelNotFound, "Model not found: "+modelName, reqID)
 			return
 		}
 		log.Error("resolve model", "err", err)
+		stages.Fail("resolve", apierr.Internal)
 		s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
 		return
 	}
@@ -282,25 +315,30 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		rec.ModelID = &modelID
 	}
 	if !contains(resolved.Protocols, protocol) {
+		stages.Fail("resolve", apierr.ProtocolNotSupportedForModel)
 		s.fail(tw, &rec, protocol, apierr.ProtocolNotSupportedForModel,
 			"protocol "+protocol+" is not enabled for model "+modelName+"; available: "+join(resolved.Protocols), reqID)
 		return
 	}
 	if len(resolved.Routes) == 0 {
+		stages.Fail("resolve", apierr.UpstreamError)
 		s.fail(tw, &rec, protocol, apierr.UpstreamError, "model has no active upstream", reqID)
 		return
 	}
+	stages.Pass("resolve")
+	stages.Begin("limit")
 
 	limits, err := s.accountLimits(r.Context(), principal.UserID)
 	if err != nil {
 		log.Error("load limits", "err", err)
+		stages.Fail("limit", apierr.Internal)
 		s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
 		return
 	}
 	estimate := estimateTokens(body)
 	if s.limiter != nil {
 		lease, err = s.limiter.Acquire(r.Context(), principal.UserID, ratelimit.Limits{
-			RPM: limits.RPM, TPM: limits.TPM, Concurrency: limits.Concurrency,
+			RPM: limits.RPM, TPM: limits.TPM, TPD: limits.TPD, Concurrency: limits.Concurrency,
 		}, estimate, reqID)
 		if err != nil {
 			code := apierr.RateLimitExceeded
@@ -309,10 +347,16 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 				code = apierr.ConcurrencyExceeded
 				msg = "Concurrency limit exceeded"
 			}
+			if errors.Is(err, ratelimit.ErrTPD) {
+				msg = "今日 Token 额度已用完，将于次日零点恢复"
+			}
+			stages.Fail("limit", code)
 			s.fail(tw, &rec, protocol, code, msg, reqID)
 			return
 		}
 	}
+	stages.Pass("limit")
+	stages.Begin("route")
 
 	ordered := append([]store.Route(nil), resolved.Routes...)
 	store.OrderRoutes(ordered, decision.SortStrategy)
@@ -343,7 +387,43 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		Routes:             routes,
 		Started:            started,
 		ForwardMockHeaders: s.forwardMock,
+		OnConnectStart: func() {
+			stages.Pass("route")
+			stages.Begin("connect")
+		},
+		OnConnectEnd: func(ok bool, code string) {
+			if ok {
+				stages.Pass("connect")
+				stages.Begin("first_byte")
+				return
+			}
+			stages.Fail("connect", code)
+		},
+		OnFirstByte: func(ok bool, code string) {
+			if ok {
+				stages.Pass("first_byte")
+				if stream {
+					stages.Begin("stream")
+				}
+				return
+			}
+			stages.Fail("first_byte", code)
+		},
+		OnStreamEnd: func(ok bool, code string) {
+			if ok {
+				stages.Pass("stream")
+				return
+			}
+			stages.Fail("stream", code)
+		},
 	})
+	if out.ErrorCode == apierr.ProviderCircuitOpen || (out.ErrorCode != "" && out.Provider == "" && !out.HasUpstreamTTFT) {
+		if out.ErrorCode == apierr.ProviderCircuitOpen || out.ErrorCode == apierr.ProtocolConversionUnsupported || out.ErrorCode == apierr.InvalidRequest {
+			stages.Fail("route", out.ErrorCode)
+		}
+	} else if out.ErrorCode == "" || out.Provider != "" {
+		stages.Pass("route")
+	}
 	fillRecord(&rec, out, priceAfter(r.Context(), s, ordered, out, price))
 	rec.RequestedModel = modelName
 	if hit := hitRoute(ordered, out); hit != nil {

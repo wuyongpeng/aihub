@@ -50,9 +50,51 @@ function Bars({ rows }) {
   ));
 }
 
+const tone = { green: "#1f6f64", yellow: "#c48a1a", red: "#d4534a" };
+const dimName = { concurrency: "并发", rpm: "每分钟次数", tpm: "每分钟 Token", tpd: "今日 Token" };
+
+function LimitCards({ data, accountID, onAccount }) {
+  const items = data?.items || [];
+  return (
+    <div className="panel">
+      <div className="page-head" style={{ marginBottom: 12 }}>
+        <h3 style={{ margin: 0 }}>限流状态</h3>
+        {data?.accounts ? (
+          <select value={accountID || data.account_id || ""} onChange={(e) => onAccount(e.target.value)}>
+            {data.accounts.map((item) => <option key={item.id} value={item.id}>{item.username}</option>)}
+          </select>
+        ) : null}
+      </div>
+      {!items.length ? <p className="hint">{data?.empty || "暂无数据"}</p> : (
+        <div className="limit-grid">
+          {items.map((item) => {
+            const color = tone[item.status] || tone.green;
+            const limit = Number(item.limit) || 0;
+            const used = Number(item.used) || 0;
+            const pctUsed = limit > 0 ? Math.min(100, (used / limit) * 100) : 0;
+            return (
+              <div className="limit-card" key={item.dimension}>
+                <div className="limit-ring" style={{ background: `conic-gradient(${color} ${pctUsed}%, #e6ebe8 0)` }}>
+                  <div className="limit-ring-inner" style={{ color }}>{limit > 0 ? item.remaining : "—"}</div>
+                </div>
+                <div>
+                  <div className="k">{dimName[item.dimension] || item.dimension}</div>
+                  <p className="hint">{item.summary}</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Overview() {
   const [range, setRange] = useState("7d");
   const [data, setData] = useState(null);
+  const [limits, setLimits] = useState(null);
+  const [accountID, setAccountID] = useState();
   const [err, setErr] = useState("");
 
   useEffect(() => {
@@ -61,6 +103,18 @@ export default function Overview() {
       .then(setData)
       .catch((e) => setErr(e.message));
   }, [range]);
+
+  useEffect(() => {
+    let stop = false;
+    const load = () => {
+      api("/rate-limits", { query: { account_id: accountID } })
+        .then((d) => { if (!stop) setLimits(d); })
+        .catch(() => { if (!stop) setLimits({ items: [], empty: "暂无数据" }); });
+    };
+    load();
+    const timer = setInterval(load, 5000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [accountID]);
 
   const s = data?.summary || {};
   return (
@@ -76,6 +130,7 @@ export default function Overview() {
         ]} />
       </div>
       {err ? <Alert type="error" showIcon message={err} /> : null}
+      <LimitCards data={limits} accountID={accountID} onAccount={setAccountID} />
       <div className="stat-grid">
         <div className="stat"><div className="k">调用量</div><div className="v">{num(s.requests)}</div></div>
         <div className="stat"><div className="k">Token</div><div className="v">{num(s.total_tokens)}</div></div>

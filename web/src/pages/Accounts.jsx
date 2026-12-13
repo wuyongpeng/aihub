@@ -66,6 +66,7 @@ export default function Accounts() {
           <Form.Item name="status" label="状态"><Select options={[{ value: "active", label: "启用" }, { value: "disabled", label: "停用" }]} /></Form.Item>
           <Form.Item name="rpm_limit" label="RPM"><InputNumber min={0} style={{ width: "100%" }} /></Form.Item>
           <Form.Item name="tpm_limit" label="TPM"><InputNumber min={0} style={{ width: "100%" }} /></Form.Item>
+          <Form.Item name="tpd_limit" label="今日 Token"><InputNumber min={0} style={{ width: "100%" }} /></Form.Item>
           <Form.Item name="concurrency_limit" label="并发"><InputNumber min={0} style={{ width: "100%" }} /></Form.Item>
         </Form>
       </Drawer>

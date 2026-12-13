@@ -46,8 +46,8 @@ func (p pinger) Ping(context.Context) error { return p.err }
 func TestGatewayAuthErrorShapeAndRequestID(t *testing.T) {
 	ts, _, _ := boot(t, func(w http.ResponseWriter, r *http.Request) {}, 100, 5)
 	res := post(t, ts.URL+"/v1/chat/completions", "", `{"model":"eva-chat"}`, map[string]string{"X-Request-Id": "client-rid"})
-	if res.StatusCode != 401 || res.Header.Get("X-Request-Id") != "client-rid" {
-		t.Fatal(res.StatusCode, res.Header.Get("X-Request-Id"))
+	if res.StatusCode != 401 || res.Header.Get("X-Request-Id") != "client-rid" || res.Header.Get("X-Trace-Url") != "/trace/client-rid" {
+		t.Fatal(res.StatusCode, res.Header.Get("X-Request-Id"), res.Header.Get("X-Trace-Url"))
 	}
 	var body struct {
 		Error struct {
@@ -424,6 +424,41 @@ func serveMem(t *testing.T, mem *store.Mem) *httptest.Server {
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
 	return ts
+}
+
+func TestTPDExceededKeepsProtocolErrorAndTraceHeader(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+	}))
+	t.Cleanup(up.Close)
+	mem := seed(up.URL, 100, 5)
+	mem.PutAccount(store.Account{ID: 1, Username: "user", Status: "active", RPMLimit: 100, TPMLimit: 100000, TPDLimit: 1, Concurrency: 5}, auth.HashKey("sk-test"))
+	lim := ratelimit.New(rdb, "aigw:", time.Minute, 2*time.Minute, time.Minute, nil)
+	gw := New(mem, lim, breaker.New(rdb, "aigw:", 100, time.Minute, time.Hour, nil), &sink{}, pinger{}, nil, time.Hour, 0, 1<<20, false)
+	r := chi.NewRouter()
+	gw.Routes(r)
+	ts := httptest.NewServer(r)
+	t.Cleanup(ts.Close)
+
+	res := post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"model":"eva-chat","messages":[]}`, map[string]string{"X-Request-Id": "tpd-rid"})
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 429 || res.Header.Get("X-Trace-Url") != "/trace/tpd-rid" {
+		t.Fatalf("%d %s %s", res.StatusCode, res.Header.Get("X-Trace-Url"), body)
+	}
+	if !strings.Contains(string(body), "rate_limit_exceeded") || !strings.Contains(string(body), "今日 Token 额度已用完，将于次日零点恢复") {
+		t.Fatalf("%s", body)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	errObj, _ := payload["error"].(map[string]any)
+	if _, ok := errObj["trace"]; ok {
+		t.Fatalf("error body gained a field: %s", body)
+	}
 }
 
 func post(t *testing.T, url, key, body string, hdr map[string]string) *http.Response {

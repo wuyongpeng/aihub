@@ -266,8 +266,8 @@ func (s *PG) CurrentPrice(ctx context.Context, modelID int64, at time.Time) (Pri
 func (s *PG) Limits(ctx context.Context, userID int64) (Limits, error) {
 	var l Limits
 	err := s.pool.QueryRow(ctx, `
-		SELECT rpm_limit, tpm_limit, concurrency_limit FROM admin_users WHERE id=$1
-	`, userID).Scan(&l.RPM, &l.TPM, &l.Concurrency)
+		SELECT rpm_limit, tpm_limit, tpd_limit, concurrency_limit FROM admin_users WHERE id=$1
+	`, userID).Scan(&l.RPM, &l.TPM, &l.TPD, &l.Concurrency)
 	if err == pgx.ErrNoRows {
 		return Limits{}, ErrNotFound
 	}

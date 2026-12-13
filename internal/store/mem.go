@@ -169,7 +169,7 @@ func (m *Mem) Limits(ctx context.Context, userID int64) (Limits, error) {
 	if !ok {
 		return Limits{}, ErrNotFound
 	}
-	return Limits{RPM: account.RPMLimit, TPM: account.TPMLimit, Concurrency: account.Concurrency}, nil
+	return Limits{RPM: account.RPMLimit, TPM: account.TPMLimit, TPD: account.TPDLimit, Concurrency: account.Concurrency}, nil
 }
 
 func (m *Mem) InsertUsage(ctx context.Context, rows []usage.Record) error {

@@ -18,10 +18,12 @@ import (
 var ErrRPM = errors.New("rate_limit_exceeded")
 var ErrTPM = errors.New("rate_limit_exceeded")
 var ErrConcurrency = errors.New("concurrency_exceeded")
+var ErrTPD = errors.New("tpd_exceeded")
 
 type Limits struct {
 	RPM         int
 	TPM         int
+	TPD         int
 	Concurrency int
 }
 
@@ -63,7 +65,9 @@ type Lease struct {
 	minute    int64
 	estimate  int64
 	didTPM    bool
+	didTPD    bool
 	didConc   bool
+	tpdDay    string
 	actual    atomic.Int64
 	known     atomic.Bool
 	once      sync.Once
@@ -100,6 +104,10 @@ func (l *Lease) Release() {
 		if l.didTPM {
 			didTPM = "1"
 		}
+		didTPD := "0"
+		if l.didTPD {
+			didTPD = "1"
+		}
 		didConc := "0"
 		if l.didConc {
 			didConc = "1"
@@ -107,7 +115,8 @@ func (l *Lease) Release() {
 		err := releaseScript.Run(ctx, l.lim.rdb, []string{
 			l.lim.tpmKey(l.projectID, l.minute),
 			l.lim.concKey(l.projectID),
-		}, delta, l.lim.conTTL.Milliseconds(), didTPM, didConc).Err()
+			l.lim.tpdKey(l.projectID, l.tpdDay),
+		}, delta, l.lim.conTTL.Milliseconds(), didTPM, didConc, didTPD).Err()
 		if err != nil && !errors.Is(err, redis.Nil) {
 			l.lim.log.Warn("rate limit release failed", "request_id", l.requestID, "err", err, "project_id", l.projectID)
 		}
@@ -121,16 +130,18 @@ func (l *Limiter) Acquire(ctx context.Context, projectID int64, limits Limits, e
 	now := l.now()
 	minute := now.Unix() / 60
 	member := requestID + ":" + strconv.FormatInt(now.UnixNano(), 10)
+	day, dayTTL := shanghaiDay(now)
 	lease := &Lease{
-		lim: l, projectID: projectID, minute: minute, estimate: estimate, requestID: requestID, stop: make(chan struct{}),
+		lim: l, projectID: projectID, minute: minute, estimate: estimate, requestID: requestID, stop: make(chan struct{}), tpdDay: day,
 	}
-	if limits.RPM <= 0 && limits.TPM <= 0 && limits.Concurrency <= 0 {
+	if limits.RPM <= 0 && limits.TPM <= 0 && limits.TPD <= 0 && limits.Concurrency <= 0 {
 		return lease, nil
 	}
 	res, err := acquireScript.Run(ctx, l.rdb, []string{
 		l.rpmKey(projectID),
 		l.tpmKey(projectID, minute),
 		l.concKey(projectID),
+		l.tpdKey(projectID, day),
 	},
 		now.UnixMilli(),
 		l.window.Milliseconds(),
@@ -141,6 +152,8 @@ func (l *Limiter) Acquire(ctx context.Context, projectID int64, limits Limits, e
 		limits.Concurrency,
 		l.conTTL.Milliseconds(),
 		member,
+		limits.TPD,
+		dayTTL.Milliseconds(),
 	).Slice()
 	if err != nil {
 		// Redis 故障降级为放行。并发和限流在这段时间失效，靠日志发现。
@@ -152,6 +165,7 @@ func (l *Limiter) Acquire(ctx context.Context, projectID int64, limits Limits, e
 	switch code {
 	case 1:
 		lease.didTPM = limits.TPM > 0
+		lease.didTPD = limits.TPD > 0
 		lease.didConc = limits.Concurrency > 0
 		if lease.didConc {
 			go lease.heartbeat()
@@ -163,6 +177,8 @@ func (l *Limiter) Acquire(ctx context.Context, projectID int64, limits Limits, e
 		return nil, ErrTPM
 	case 4:
 		return nil, ErrConcurrency
+	case 5:
+		return nil, ErrTPD
 	default:
 		l.log.Warn("unexpected rate limit script result", "request_id", requestID, "code", code)
 		lease.degraded = true
@@ -201,6 +217,89 @@ func (l *Limiter) tpmKey(projectID, minute int64) string {
 }
 func (l *Limiter) concKey(projectID int64) string {
 	return l.prefix + "conc:" + strconv.FormatInt(projectID, 10)
+}
+func (l *Limiter) tpdKey(projectID int64, day string) string {
+	return l.prefix + "tpd:" + strconv.FormatInt(projectID, 10) + ":" + day
+}
+
+func shanghaiDay(now time.Time) (string, time.Duration) {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		loc = time.FixedZone("CST", 8*3600)
+	}
+	local := now.In(loc)
+	next := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, loc)
+	ttl := next.Sub(local)
+	if ttl < time.Second {
+		ttl = time.Second
+	}
+	return local.Format("20060102"), ttl
+}
+
+// Snapshot 读取与数据面同一套 Redis 计数。RPM 会先丢掉窗口外的记录。
+type Snapshot struct {
+	Concurrency int64
+	RPM         int64
+	RPMReset    time.Duration
+	TPM         int64
+	TPD         int64
+	TPDResetAt  time.Time
+}
+
+func (l *Limiter) Snapshot(ctx context.Context, projectID int64) (Snapshot, error) {
+	now := l.now()
+	var out Snapshot
+	_, resetAt := shanghaiDay(now)
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		loc = time.FixedZone("CST", 8*3600)
+	}
+	local := now.In(loc)
+	out.TPDResetAt = time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, loc)
+
+	conc, err := l.Conc(ctx, projectID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	out.Concurrency = conc
+	tpm, err := l.TPM(ctx, projectID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	out.TPM = tpm
+	day, _ := shanghaiDay(now)
+	tpd, err := l.rdb.Get(ctx, l.tpdKey(projectID, day)).Int64()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return Snapshot{}, err
+	}
+	out.TPD = tpd
+
+	key := l.rpmKey(projectID)
+	cutoff := now.UnixMilli() - l.window.Milliseconds()
+	if err := l.rdb.ZRemRangeByScore(ctx, key, "-inf", strconv.FormatInt(cutoff, 10)).Err(); err != nil {
+		return Snapshot{}, err
+	}
+	n, err := l.rdb.ZCard(ctx, key).Result()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	out.RPM = n
+	if n > 0 {
+		rows, err := l.rdb.ZRangeWithScores(ctx, key, 0, 0).Result()
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if len(rows) == 1 {
+			oldest := time.UnixMilli(int64(rows[0].Score))
+			wait := oldest.Add(l.window).Sub(now)
+			if wait < 0 {
+				wait = 0
+			}
+			out.RPMReset = wait
+		}
+	}
+	_ = resetAt
+	return out, nil
 }
 
 func (l *Limiter) Conc(ctx context.Context, projectID int64) (int64, error) {
@@ -255,6 +354,8 @@ local tpmTTL = tonumber(ARGV[6])
 local concLimit = tonumber(ARGV[7])
 local concTTL = tonumber(ARGV[8])
 local member = ARGV[9]
+local tpdLimit = tonumber(ARGV[10])
+local tpdTTL = tonumber(ARGV[11])
 
 if rpmLimit > 0 then
   redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - window)
@@ -268,6 +369,13 @@ if tpmLimit > 0 then
   local cur = tonumber(redis.call('GET', KEYS[2]) or '0')
   if cur + estimate > tpmLimit then
     return {3, cur}
+  end
+end
+
+if tpdLimit > 0 then
+  local cur = tonumber(redis.call('GET', KEYS[4]) or '0')
+  if cur + estimate > tpdLimit then
+    return {5, cur}
   end
 end
 
@@ -298,6 +406,24 @@ if tpmLimit > 0 then
   end
 end
 
+if tpdLimit > 0 then
+  local n = redis.call('INCRBY', KEYS[4], estimate)
+  local pttl = redis.call('PTTL', KEYS[4])
+  if pttl < 0 then
+    redis.call('PEXPIRE', KEYS[4], tpdTTL)
+  end
+  if n > tpdLimit then
+    redis.call('DECRBY', KEYS[4], estimate)
+    if tpmLimit > 0 then
+      redis.call('DECRBY', KEYS[2], estimate)
+    end
+    if rpmLimit > 0 then
+      redis.call('ZREM', KEYS[1], member)
+    end
+    return {5, n - estimate}
+  end
+end
+
 if concLimit > 0 then
   local n = redis.call('INCR', KEYS[3])
   redis.call('PEXPIRE', KEYS[3], concTTL)
@@ -305,6 +431,9 @@ if concLimit > 0 then
     redis.call('DECR', KEYS[3])
     if tonumber(redis.call('GET', KEYS[3]) or '0') <= 0 then
       redis.call('DEL', KEYS[3])
+    end
+    if tpdLimit > 0 then
+      redis.call('DECRBY', KEYS[4], estimate)
     end
     if tpmLimit > 0 then
       redis.call('DECRBY', KEYS[2], estimate)
@@ -325,6 +454,7 @@ local delta = tonumber(ARGV[1])
 local concTTL = tonumber(ARGV[2])
 local didTPM = ARGV[3]
 local didConc = ARGV[4]
+local didTPD = ARGV[5]
 
 if didConc == '1' and redis.call('EXISTS', KEYS[2]) == 1 then
   local n = redis.call('DECR', KEYS[2])
@@ -337,6 +467,9 @@ end
 
 if didTPM == '1' and redis.call('EXISTS', KEYS[1]) == 1 then
   redis.call('INCRBY', KEYS[1], delta)
+end
+if didTPD == '1' and redis.call('EXISTS', KEYS[3]) == 1 then
+  redis.call('INCRBY', KEYS[3], delta)
 end
 return 1
 `)

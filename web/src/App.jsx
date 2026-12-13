@@ -12,6 +12,7 @@ import Providers from "./pages/Providers";
 import Logs from "./pages/Logs";
 import Playground from "./pages/Playground";
 import Catalog from "./pages/Catalog";
+import Trace from "./pages/Trace";
 import Audit from "./pages/Audit";
 import Routing from "./pages/Routing";
 
@@ -135,6 +136,7 @@ export default function App() {
           <Route path="users" element={<Users />} />
           <Route path="tokens" element={<Tokens />} />
           <Route path="catalog" element={<Catalog />} />
+          <Route path="trace/:request_id" element={<Trace />} />
           <Route path="models" element={<Models />} />
           <Route path="providers" element={<Providers />} />
           <Route path="logs" element={<Logs />} />

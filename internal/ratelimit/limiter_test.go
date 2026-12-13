@@ -94,6 +94,34 @@ func TestRedisDownAllows(t *testing.T) {
 	lease.Release()
 }
 
+func TestTPDRejectsAndSnapshotMatchesRedis(t *testing.T) {
+	l, mr := newTest(t)
+	ctx := context.Background()
+	lim := Limits{TPD: 5}
+	lease, err := l.Acquire(ctx, 4, lim, 5, "day")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Acquire(ctx, 4, lim, 1, "over"); !errors.Is(err, ErrTPD) {
+		t.Fatal(err)
+	}
+	snap, err := l.Snapshot(ctx, 4)
+	if err != nil || snap.TPD != 5 {
+		t.Fatalf("snapshot %+v %v", snap, err)
+	}
+	day, _ := shanghaiDay(l.now())
+	got, err := mr.Get(l.tpdKey(4, day))
+	if err != nil || got != "5" {
+		t.Fatalf("redis %s %v", got, err)
+	}
+	lease.SetActual(2)
+	lease.Release()
+	snap, err = l.Snapshot(ctx, 4)
+	if err != nil || snap.TPD != 2 {
+		t.Fatalf("settled %+v %v", snap, err)
+	}
+}
+
 func TestWindowSlides(t *testing.T) {
 	l, _ := newTest(t)
 	now := time.Unix(1_700_000_000, 0)

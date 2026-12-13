@@ -44,6 +44,7 @@ func (p *Principal) ModelAllowed(model string) bool {
 type Limits struct {
 	RPM         int
 	TPM         int
+	TPD         int
 	Concurrency int
 }
 
@@ -95,6 +96,7 @@ type Account struct {
 	Status       string    `json:"status"`
 	RPMLimit     int       `json:"rpm_limit"`
 	TPMLimit     int       `json:"tpm_limit"`
+	TPDLimit     int       `json:"tpd_limit"`
 	Concurrency  int       `json:"concurrency_limit"`
 	CreatedAt    time.Time `json:"created_at"`
 	TokenCount   int64     `json:"token_count"`

@@ -7,20 +7,20 @@ import (
 )
 
 const (
-	InvalidAPIKey                   = "invalid_api_key"
-	InvalidRequest                  = "invalid_request"
-	ModelNotFound                   = "model_not_found"
-	ProtocolNotSupportedForModel    = "protocol_not_supported_for_model"
-	ProtocolConversionUnsupported   = "protocol_conversion_unsupported"
-	RateLimitExceeded               = "rate_limit_exceeded"
-	ConcurrencyExceeded             = "concurrency_exceeded"
-	UpstreamError                   = "upstream_error"
-	UpstreamTimeoutFirstByte        = "upstream_timeout_first_byte"
-	UpstreamTimeoutIdle             = "upstream_timeout_idle"
-	UpstreamTimeoutTotal            = "upstream_timeout_total"
-	ProviderCircuitOpen             = "provider_circuit_open"
-	ClientDisconnected              = "client_disconnected"
-	Internal                        = "internal_error"
+	InvalidAPIKey                 = "invalid_api_key"
+	InvalidRequest                = "invalid_request"
+	ModelNotFound                 = "model_not_found"
+	ProtocolNotSupportedForModel  = "protocol_not_supported_for_model"
+	ProtocolConversionUnsupported = "protocol_conversion_unsupported"
+	RateLimitExceeded             = "rate_limit_exceeded"
+	ConcurrencyExceeded           = "concurrency_exceeded"
+	UpstreamError                 = "upstream_error"
+	UpstreamTimeoutFirstByte      = "upstream_timeout_first_byte"
+	UpstreamTimeoutIdle           = "upstream_timeout_idle"
+	UpstreamTimeoutTotal          = "upstream_timeout_total"
+	ProviderCircuitOpen           = "provider_circuit_open"
+	ClientDisconnected            = "client_disconnected"
+	Internal                      = "internal_error"
 )
 
 // Status 是错误码到 HTTP 状态的唯一映射，README 中的对照表与此保持一致。
@@ -107,6 +107,7 @@ func IsAnthropic(protocol string) bool {
 func Write(w http.ResponseWriter, protocol, code, msg, reqID string) {
 	status := Status(code)
 	w.Header().Set("X-Request-Id", reqID)
+	w.Header().Set("X-Trace-Url", "/trace/"+reqID)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if IsAnthropic(protocol) {
@@ -118,6 +119,7 @@ func Write(w http.ResponseWriter, protocol, code, msg, reqID string) {
 
 // WriteStream 在流已经开始后追加一条协议对应的 SSE 错误事件。调用方负责 Flush。
 func WriteStream(w http.ResponseWriter, protocol, code, msg, reqID string) {
+	w.Header().Set("X-Trace-Url", "/trace/"+reqID)
 	if IsAnthropic(protocol) {
 		_, _ = w.Write([]byte("event: error\ndata: "))
 		_, _ = w.Write(anthropicPayload(code, msg, reqID))

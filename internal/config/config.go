@@ -74,6 +74,8 @@ type RateLimit struct {
 	ConfigCacheTTL time.Duration `yaml:"config_cache_ttl"`
 	Window         time.Duration `yaml:"window"`
 	TPMTTL         time.Duration `yaml:"tpm_ttl"`
+	RemainGreen    float64       `yaml:"remain_green"`
+	RemainYellow   float64       `yaml:"remain_yellow"`
 }
 
 type Log struct {
@@ -116,6 +118,8 @@ func Default() Config {
 			ConfigCacheTTL: 5 * time.Second,
 			Window:         time.Minute,
 			TPMTTL:         2 * time.Minute,
+			RemainGreen:    0.30,
+			RemainYellow:   0.10,
 		},
 		CatalogCacheTTL: 5 * time.Second,
 		Log:             Log{Level: "info", Format: "text"},

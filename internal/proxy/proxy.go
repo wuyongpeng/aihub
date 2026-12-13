@@ -65,6 +65,11 @@ type Input struct {
 	Started            time.Time
 	Keepalive          time.Duration
 	ForwardMockHeaders bool
+	// 阶段回调只在内存里打点，不写库，也不读取正文。
+	OnConnectStart func()
+	OnConnectEnd   func(ok bool, code string)
+	OnFirstByte    func(ok bool, code string)
+	OnStreamEnd    func(ok bool, code string)
 }
 
 type Output struct {
@@ -368,6 +373,9 @@ func (p *Proxy) attempt(in Input, plan Plan, stream bool) Output {
 	})
 	defer timer.Stop()
 
+	if in.OnConnectStart != nil {
+		in.OnConnectStart()
+	}
 	upstreamStarted := time.Now()
 	resp, err := p.client.Do(req)
 	if err != nil {
@@ -378,6 +386,9 @@ func (p *Proxy) attempt(in Input, plan Plan, stream bool) Output {
 			out.Retryable = true
 			out.ErrorMessage = trimErr(err.Error())
 		}
+		if in.OnConnectEnd != nil {
+			in.OnConnectEnd(false, out.ErrorCode)
+		}
 		return out
 	}
 	defer resp.Body.Close()
@@ -387,6 +398,9 @@ func (p *Proxy) attempt(in Input, plan Plan, stream bool) Output {
 		out.ErrorCode = apierr.UpstreamError
 		out.Retryable = true
 		out.ErrorMessage = fmt.Sprintf("upstream status %d: %s", resp.StatusCode, trimErr(readSnippet(resp.Body)))
+		if in.OnConnectEnd != nil {
+			in.OnConnectEnd(false, out.ErrorCode)
+		}
 		return out
 	}
 	if resp.StatusCode >= 400 {
@@ -394,13 +408,36 @@ func (p *Proxy) attempt(in Input, plan Plan, stream bool) Output {
 		out.ErrorCode = apierr.UpstreamError
 		out.Retryable = false
 		out.ErrorMessage = fmt.Sprintf("upstream status %d: %s", resp.StatusCode, trimErr(readSnippet(resp.Body)))
+		if in.OnConnectEnd != nil {
+			in.OnConnectEnd(false, out.ErrorCode)
+		}
 		return out
 	}
-
-	if !stream {
-		return p.readBuffered(in, plan, resp, &out, watch, timer, parent, totalCtx, upCtx, upCancel, upstreamStarted)
+	if in.OnConnectEnd != nil {
+		in.OnConnectEnd(true, "")
 	}
-	return p.pipeStream(in, plan, resp, &out, strip, watch, timer, parent, totalCtx, upCtx, upCancel, upstreamStarted)
+
+	var got Output
+	if !stream {
+		got = p.readBuffered(in, plan, resp, &out, watch, timer, parent, totalCtx, upCtx, upCancel, upstreamStarted)
+	} else {
+		got = p.pipeStream(in, plan, resp, &out, strip, watch, timer, parent, totalCtx, upCtx, upCancel, upstreamStarted)
+	}
+	if in.OnFirstByte != nil {
+		if got.HasUpstreamTTFT {
+			in.OnFirstByte(true, "")
+		} else {
+			in.OnFirstByte(false, got.ErrorCode)
+		}
+	}
+	if stream && in.OnStreamEnd != nil {
+		if got.HasUpstreamTTFT && got.ErrorCode == "" {
+			in.OnStreamEnd(true, "")
+		} else if got.HasUpstreamTTFT {
+			in.OnStreamEnd(false, got.ErrorCode)
+		}
+	}
+	return got
 }
 
 func prepareBody(in Input, plan Plan) ([]byte, bool, error) {

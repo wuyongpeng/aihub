@@ -13,6 +13,7 @@ import (
 
 	"aihub/internal/auth"
 	"aihub/internal/gateway"
+	"aihub/internal/ratelimit"
 	"aihub/internal/store"
 
 	"github.com/go-chi/chi/v5"
@@ -31,6 +32,21 @@ type API struct {
 	version       string
 	pingRedis     func(context.Context) error
 	gateway       *gateway.Server
+	limiter       *ratelimit.Limiter
+	remainGreen   float64
+	remainYellow  float64
+	traceCopy     traceMessages
+}
+
+type traceCopyItem struct {
+	Reason string `yaml:"reason"`
+	Advice string `yaml:"advice"`
+}
+
+type traceMessages struct {
+	Nodes   map[string]string        `yaml:"nodes"`
+	Results map[string]string        `yaml:"results"`
+	Errors  map[string]traceCopyItem `yaml:"errors"`
 }
 
 func New(st *store.PG, secret, publicBaseURL, ver string, pingRedis func(context.Context) error, gw *gateway.Server) *API {
@@ -49,6 +65,8 @@ func (a *API) Routes(r chi.Router) {
 		r.Get("/docs/*", a.docs)
 		r.Get("/me", a.me)
 		r.Get("/overview", a.overview)
+		r.Get("/rate-limits", a.rateLimits)
+		r.Get("/traces/{request_id}", a.getTrace)
 		r.Get("/accounts", a.listAccounts)
 		r.Put("/accounts/{id}", a.updateAccount)
 		r.Get("/tokens", a.listAllTokens)
@@ -188,6 +206,7 @@ func (a *API) updateAccount(w http.ResponseWriter, r *http.Request) {
 		Status      string `json:"status"`
 		RPMLimit    int    `json:"rpm_limit"`
 		TPMLimit    int    `json:"tpm_limit"`
+		TPDLimit    *int   `json:"tpd_limit"`
 		Concurrency int    `json:"concurrency_limit"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -207,8 +226,16 @@ func (a *API) updateAccount(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
+	tpd := before.TPDLimit
+	if req.TPDLimit != nil {
+		if *req.TPDLimit < 0 {
+			writeErr(w, 400, "limits must be zero or positive")
+			return
+		}
+		tpd = *req.TPDLimit
+	}
 	got, err := a.store.UpdateAccount(r.Context(), store.Account{
-		ID: id, Status: req.Status, RPMLimit: req.RPMLimit, TPMLimit: req.TPMLimit, Concurrency: req.Concurrency,
+		ID: id, Status: req.Status, RPMLimit: req.RPMLimit, TPMLimit: req.TPMLimit, TPDLimit: tpd, Concurrency: req.Concurrency,
 	})
 	if err != nil {
 		a.audit(r, "account.update", "account", strconv.FormatInt(id, 10), "error", before, nil, err)

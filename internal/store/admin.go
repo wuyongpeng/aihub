@@ -176,7 +176,7 @@ func (s *PG) buckets(ctx context.Context, q string, args ...any) ([]Bucket, erro
 
 func (s *PG) ListAccounts(ctx context.Context) ([]Account, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, username, role, status, rpm_limit, tpm_limit, concurrency_limit, created_at
+		SELECT id, username, role, status, rpm_limit, tpm_limit, tpd_limit, concurrency_limit, created_at
 		FROM admin_users ORDER BY id
 	`)
 	if err != nil {
@@ -205,13 +205,13 @@ func (s *PG) ListAccounts(ctx context.Context) ([]Account, error) {
 
 func scanAccount(row pgx.Row) (Account, error) {
 	var a Account
-	err := row.Scan(&a.ID, &a.Username, &a.Role, &a.Status, &a.RPMLimit, &a.TPMLimit, &a.Concurrency, &a.CreatedAt)
+	err := row.Scan(&a.ID, &a.Username, &a.Role, &a.Status, &a.RPMLimit, &a.TPMLimit, &a.TPDLimit, &a.Concurrency, &a.CreatedAt)
 	return a, err
 }
 
 func (s *PG) GetAccount(ctx context.Context, id int64) (Account, error) {
 	a, err := scanAccount(s.pool.QueryRow(ctx, `
-		SELECT id, username, role, status, rpm_limit, tpm_limit, concurrency_limit, created_at
+		SELECT id, username, role, status, rpm_limit, tpm_limit, tpd_limit, concurrency_limit, created_at
 		FROM admin_users WHERE id=$1
 	`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -235,10 +235,10 @@ func (s *PG) UpdateAccount(ctx context.Context, a Account) (Account, error) {
 	}
 	got, err := scanAccount(s.pool.QueryRow(ctx, `
 		UPDATE admin_users
-		SET status=$2, rpm_limit=$3, tpm_limit=$4, concurrency_limit=$5
+		SET status=$2, rpm_limit=$3, tpm_limit=$4, tpd_limit=$5, concurrency_limit=$6
 		WHERE id=$1
-		RETURNING id, username, role, status, rpm_limit, tpm_limit, concurrency_limit, created_at
-	`, a.ID, a.Status, a.RPMLimit, a.TPMLimit, a.Concurrency))
+		RETURNING id, username, role, status, rpm_limit, tpm_limit, tpd_limit, concurrency_limit, created_at
+	`, a.ID, a.Status, a.RPMLimit, a.TPMLimit, a.TPDLimit, a.Concurrency))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Account{}, ErrNotFound
 	}

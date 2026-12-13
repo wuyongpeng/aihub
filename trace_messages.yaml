@@ -1,0 +1,63 @@
+# 调用链节点和错误的中文说明。前端不硬编码这些句子。
+nodes:
+  receive: 接收请求
+  auth: 令牌校验
+  resolve: 模型解析
+  limit: 限流检查
+  route: 选择供应商
+  connect: 连接上游
+  first_byte: 首包返回
+  stream: 流式输出
+  finish: 完成或失败
+
+results:
+  pass: 通过
+  fail: 失败
+  skipped: 未执行
+
+errors:
+  invalid_api_key:
+    reason: 令牌无效、已过期，或不允许调用这个模型。
+    advice: 检查令牌是否复制完整，以及是否已停用。
+  invalid_request:
+    reason: 请求内容无法识别。
+    advice: 确认正文是 JSON，并且包含模型名。
+  model_not_found:
+    reason: 没有找到这个模型，或它当前不可用。
+    advice: 到模型广场核对对外模型 ID。
+  protocol_not_supported_for_model:
+    reason: 这个模型没有开放当前接口。
+    advice: 改用该模型支持的 Chat、Responses 或 Messages。
+  protocol_conversion_unsupported:
+    reason: 当前请求无法转换成上游协议。
+    advice: 改用模型直接支持的接口后重试。
+  rate_limit_exceeded:
+    reason: 当前请求次数或 Token 已达到上限。
+    advice: 稍后再试。若提示今日额度用完，等到次日零点。
+  concurrency_exceeded:
+    reason: 同时进行的请求已经达到上限。
+    advice: 等当前请求结束后再发送。
+  upstream_error:
+    reason: 上游没有成功返回结果。
+    advice: 稍后重试。若持续失败，联系管理员。
+  upstream_timeout_first_byte:
+    reason: 上游在限定时间内没有返回第一个字，可能是服务繁忙。
+    advice: 稍后重试。
+  upstream_timeout_idle:
+    reason: 上游开始返回后，中途长时间没有新的内容。
+    advice: 稍后重试，或缩短单次生成长度。
+  upstream_timeout_total:
+    reason: 整次调用超过了允许的总时长。
+    advice: 稍后重试，或减少一次请求的内容。
+  provider_circuit_open:
+    reason: 当前供应商暂时不可用，网关已停止继续调用。
+    advice: 稍后重试。
+  client_disconnected:
+    reason: 客户端在完成前断开了连接。
+    advice: 重新发送这次请求。
+  internal_error:
+    reason: 网关处理这次请求时出现内部错误。
+    advice: 稍后重试。若仍然失败，把请求 ID 交给管理员。
+  default:
+    reason: 这次调用没有成功。
+    advice: 稍后重试。若仍然失败，把请求 ID 交给管理员。
