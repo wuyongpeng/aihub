@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Checkbox, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, message } from "antd";
+import { Alert, Button, Checkbox, DatePicker, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, message } from "antd";
+import dayjs from "dayjs";
 import { api } from "../api";
 import { when } from "../format";
 import { DrawerFooter, StatusTag, drawerWidth } from "../ui";
@@ -49,10 +50,25 @@ export default function Models() {
     }
   };
 
+  const fillPriceForm = (items) => {
+    const latest = (items || [])[0];
+    priceForm.setFieldsValue({
+      input_price: latest?.input_price,
+      output_price: latest?.output_price,
+      cached_input_price: latest?.cached_input_price,
+      cache_write_price: latest?.cache_write_price,
+      reasoning_price: latest?.reasoning_price,
+      effective_at: dayjs(),
+      effective_until: undefined,
+    });
+  };
+
   const showPrices = async (row) => {
     setPriceFor(row);
     const d = await api(`/models/${row.id}/prices`);
-    setPrices(d.items || []);
+    const items = d.items || [];
+    setPrices(items);
+    fillPriceForm(items);
   };
 
   const open = (row) => {
@@ -207,8 +223,8 @@ export default function Models() {
         ) : null}
         <Form
           form={priceForm}
-          layout="inline"
-          className="toolbar"
+          layout="vertical"
+          className="price-form"
           onFinish={async (v) => {
             try {
               await api(`/models/${priceFor.id}/prices`, {
@@ -219,24 +235,26 @@ export default function Models() {
                   cached_input_price: v.cached_input_price,
                   cache_write_price: v.cache_write_price,
                   reasoning_price: v.reasoning_price,
-                  effective_from: new Date(v.effective_at).toISOString(),
-                  effective_until: v.effective_until ? new Date(v.effective_until).toISOString() : null,
+                  effective_from: v.effective_at.toISOString(),
+                  effective_until: v.effective_until ? v.effective_until.toISOString() : null,
                 },
               });
               showPrices(priceFor);
-              priceForm.resetFields();
               load();
             } catch (e) { message.error(e.message); }
           }}
         >
-          <Form.Item name="input_price" rules={[{ required: true }]}><InputNumber placeholder="输入价 / 百万" step={0.01} /></Form.Item>
-          <Form.Item name="output_price" rules={[{ required: true }]}><InputNumber placeholder="输出价 / 百万" step={0.01} /></Form.Item>
-          <Form.Item name="cached_input_price"><InputNumber placeholder="缓存读取价" step={0.01} /></Form.Item>
-          <Form.Item name="cache_write_price"><InputNumber placeholder="缓存写入价" step={0.01} /></Form.Item>
-          <Form.Item name="reasoning_price"><InputNumber placeholder="推理价" step={0.01} /></Form.Item>
-          <Form.Item name="effective_at" rules={[{ required: true }]}><Input type="datetime-local" /></Form.Item>
-          <Form.Item name="effective_until"><Input type="datetime-local" /></Form.Item>
-          <Button htmlType="submit" type="primary">新增版本</Button>
+          <p className="hint">价格单位是每百万 token。打开时会带上最近一版价格，生效时间默认是现在，都可以直接改。</p>
+          <div className="price-grid">
+            <Form.Item name="input_price" label="输入价 / 百万 token" rules={[{ required: true, message: "填写输入价" }]}><InputNumber min={0} step={0.01} style={{ width: "100%" }} /></Form.Item>
+            <Form.Item name="output_price" label="输出价 / 百万 token" rules={[{ required: true, message: "填写输出价" }]}><InputNumber min={0} step={0.01} style={{ width: "100%" }} /></Form.Item>
+            <Form.Item name="cached_input_price" label="缓存读取价 / 百万 token"><InputNumber min={0} step={0.01} style={{ width: "100%" }} /></Form.Item>
+            <Form.Item name="cache_write_price" label="缓存写入价 / 百万 token"><InputNumber min={0} step={0.01} style={{ width: "100%" }} /></Form.Item>
+            <Form.Item name="reasoning_price" label="推理价 / 百万 token"><InputNumber min={0} step={0.01} style={{ width: "100%" }} /></Form.Item>
+            <Form.Item name="effective_at" label="生效时间" rules={[{ required: true, message: "选择生效时间" }]}><DatePicker showTime={{ format: "HH:mm" }} format="YYYY-MM-DD HH:mm" style={{ width: "100%" }} /></Form.Item>
+            <Form.Item name="effective_until" label="截止时间，可空"><DatePicker showTime={{ format: "HH:mm" }} format="YYYY-MM-DD HH:mm" style={{ width: "100%" }} /></Form.Item>
+          </div>
+          <Button htmlType="submit" type="primary">保存为新版本</Button>
         </Form>
         <Table
           size="small"
@@ -247,6 +265,7 @@ export default function Models() {
             { title: "输入价", dataIndex: "input_price" },
             { title: "输出价", dataIndex: "output_price" },
             { title: "缓存读取", dataIndex: "cached_input_price", render: (v) => v ?? "—" },
+            { title: "缓存写入", dataIndex: "cache_write_price", render: (v) => v ?? "—" },
             { title: "推理", dataIndex: "reasoning_price", render: (v) => v ?? "—" },
             { title: "生效", dataIndex: "effective_from", render: when },
             { title: "截止", dataIndex: "effective_until", render: when },
