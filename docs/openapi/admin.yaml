@@ -206,6 +206,34 @@ paths:
       description: 任何 HTTP 响应都算可达。失败不改变启用状态。
       responses:
         "200": {description: 测试结果}
+  /catalog/models:
+    get:
+      summary: 模型广场
+      description: 只读目录。响应不含供应商、上游模型、成本和路由优先级。
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - in: query
+          name: status
+          schema: {type: string, enum: [available, all]}
+        - in: query
+          name: author
+          schema: {type: string}
+        - in: query
+          name: endpoint
+          schema: {type: string, enum: [chat, responses, messages]}
+        - in: query
+          name: q
+          schema: {type: string}
+        - in: query
+          name: token_id
+          schema: {type: integer}
+        - in: query
+          name: preview_as_user
+          schema: {type: boolean}
+      responses:
+        "200": {description: 目录列表}
+        "404": {description: 令牌不存在或不属于当前账号, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /models:
     get:
       summary: 模型列表

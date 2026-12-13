@@ -26,6 +26,8 @@ func roleAllows(role, method, path string) bool {
 		return method == http.MethodGet
 	case p == "/tokens" || strings.HasPrefix(p, "/tokens/"):
 		return true
+	case p == "/catalog/models" || p == "/gateway-endpoint":
+		return method == http.MethodGet
 	case p == "/models":
 		return method == http.MethodGet
 	case p == "/playground":

@@ -11,6 +11,7 @@ import Models from "./pages/Models";
 import Providers from "./pages/Providers";
 import Logs from "./pages/Logs";
 import Playground from "./pages/Playground";
+import Catalog from "./pages/Catalog";
 import Audit from "./pages/Audit";
 import Routing from "./pages/Routing";
 
@@ -20,12 +21,14 @@ const chatItems = [{ key: "/playground", label: "游乐场" }];
 const userRegularItems = [
   { key: "/", label: "概览" },
   { key: "/tokens", label: "令牌" },
+  { key: "/catalog", label: "模型广场" },
   { key: "/routing", label: "路由策略" },
   { key: "/logs", label: "请求日志" },
 ];
 const adminRegularItems = [
   { key: "/", label: "概览" },
   { key: "/tokens", label: "令牌" },
+  { key: "/catalog", label: "模型广场" },
   { key: "/logs", label: "请求日志" },
 ];
 const adminItems = [
@@ -131,6 +134,7 @@ export default function App() {
           <Route path="projects" element={<Navigate to="/accounts" replace />} />
           <Route path="users" element={<Users />} />
           <Route path="tokens" element={<Tokens />} />
+          <Route path="catalog" element={<Catalog />} />
           <Route path="models" element={<Models />} />
           <Route path="providers" element={<Providers />} />
           <Route path="logs" element={<Logs />} />
