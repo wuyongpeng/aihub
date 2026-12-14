@@ -28,6 +28,11 @@ function buildBody(protocol, model, stream, prompt) {
   return body;
 }
 
+function show(value, suffix = "") {
+  if (value === null || value === undefined || value === "") return "—";
+  return `${value}${suffix}`;
+}
+
 export default function Playground() {
   const [models, setModels] = useState([]);
   const [tokens, setTokens] = useState([]);
