@@ -95,6 +95,7 @@ func (a *API) Routes(r chi.Router) {
 		r.Put("/providers/{id}", a.updateProvider)
 		r.Delete("/providers/{id}", a.deleteProvider)
 		r.Get("/catalog/models", a.catalogModels)
+		r.Get("/price-catalog", a.priceCatalog)
 		r.Get("/models", a.listModels)
 		r.Post("/models", a.createModel)
 		r.Post("/models/import", a.importModels)

@@ -1,0 +1,65 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { Alert, Input, Table, Tag } from "antd";
+import { getPriceCatalog } from "../priceCatalog";
+
+const number = (v) => (v == null ? "—" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 4 }));
+
+export default function PriceCatalog() {
+  const [catalog, setCatalog] = useState(null);
+  const [err, setErr] = useState("");
+  const [keyword, setKeyword] = useState("");
+
+  useEffect(() => {
+    getPriceCatalog().then((d) => (d ? setCatalog(d) : setErr("价格目录读取失败")));
+  }, []);
+
+  const rows = useMemo(() => {
+    const key = keyword.trim().toLowerCase();
+    const all = (catalog?.vendors || []).flatMap((vendor) =>
+      (vendor.models || []).map((m) => ({ ...m, vendor_name: vendor.name, currency: vendor.currency, source: vendor.source }))
+    );
+    if (!key) return all;
+    return all.filter((m) => (m.model + " " + m.vendor_name + " " + (m.aliases || []).join(" ")).toLowerCase().includes(key));
+  }, [catalog, keyword]);
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <h1>价格目录</h1>
+          <p>主流厂商的公开模型定价，按每百万 token 计。添加模型时如果上游没有返回报价，会用这里的单价作为成本参考。更新于 {catalog?.updated_at || "—"}，不是实时价格。</p>
+        </div>
+        <Input allowClear placeholder="搜索模型或厂商" value={keyword} onChange={(e) => setKeyword(e.target.value)} style={{ width: 240 }} />
+      </div>
+      {err ? <Alert type="error" showIcon message={err} style={{ marginBottom: 12 }} /> : null}
+      {(catalog?.vendors || []).map((vendor) => {
+        const items = rows.filter((m) => m.vendor_name === vendor.name);
+        if (!items.length) return null;
+        return (
+          <div className="panel" key={vendor.id} style={{ marginBottom: 16 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <h3 style={{ margin: 0 }}>
+                {vendor.name} <Tag>{vendor.currency} / 百万 token</Tag>
+              </h3>
+              <a href={vendor.source} target="_blank" rel="noreferrer">厂商定价页</a>
+            </div>
+            {vendor.note ? <p className="hint">{vendor.note}</p> : null}
+            <Table
+              size="small"
+              rowKey={(m) => vendor.id + "/" + m.model}
+              pagination={false}
+              dataSource={items}
+              columns={[
+                { title: "模型", dataIndex: "model", render: (v, m) => <span>{v}{m.aliases?.length ? <span className="hint">（{m.aliases.join("、")}）</span> : null}</span> },
+                { title: "输入", dataIndex: "input", align: "right", render: number },
+                { title: "缓存命中", dataIndex: "cached_input", align: "right", render: number },
+                { title: "输出", dataIndex: "output", align: "right", render: number },
+                { title: "说明", dataIndex: "note", render: (v) => v || "" },
+              ]}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}

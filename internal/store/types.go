@@ -187,7 +187,10 @@ type Model struct {
 	InputPrice      *float64     `json:"input_price"`
 	OutputPrice     *float64     `json:"output_price"`
 	InputCost       *float64     `json:"input_cost"`
+	CachedInputCost *float64     `json:"cached_input_cost"`
 	OutputCost      *float64     `json:"output_cost"`
+	CostCurrency    string       `json:"cost_currency"`
+	CostSource      string       `json:"cost_source"`
 	Unsplit         bool         `json:"unsplit"`
 }
 

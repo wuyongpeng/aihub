@@ -284,6 +284,57 @@ paths:
       responses:
         "200": {description: 目录列表}
         "404": {description: 令牌不存在或不属于当前账号, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /price-catalog:
+    get:
+      summary: 厂商参考价目录
+      description: 内置的主流厂商公开定价，按厂商分组。单位为每百万 token，币种见 currency。数据来自厂商定价页，更新日期见 updated_at，不是实时价格。
+      responses:
+        "200": {description: 价格目录}
+  /providers/{id}/model-list:
+    post:
+      summary: 读取上游模型列表
+      description: 请求上游的 /models 接口并标记哪些模型已添加。上游没有模型列表接口时返回 unsupported=true，需要手动添加。
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                timeout_ms: {type: integer, default: 15000}
+      responses:
+        "200": {description: items 为模型列表；ok=false 时附 error，上游没有该接口时 unsupported=true}
+  /models/import:
+    post:
+      summary: 从上游模型列表导入模型
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider_id, items]
+              properties:
+                provider_id: {type: integer}
+                client_protocols: {type: array, items: {type: string}}
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      upstream_model: {type: string}
+                      vendor: {type: string}
+                      display_name: {type: string}
+                      input_cost: {type: number, nullable: true, description: 每百万 token 输入成本}
+                      cached_input_cost: {type: number, nullable: true}
+                      output_cost: {type: number, nullable: true}
+                      currency: {type: string}
+                      cost_source: {type: string, enum: [upstream, catalog]}
+      responses:
+        "200": {description: 每个模型的导入结果和汇总}
+        "400": {description: 参数错误或供应商未启用}
   /models:
     get:
       summary: 模型列表

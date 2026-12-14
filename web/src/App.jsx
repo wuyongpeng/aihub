@@ -17,6 +17,7 @@ import Audit from "./pages/Audit";
 import Routing from "./pages/Routing";
 import Capabilities from "./pages/Capabilities";
 import ApiReference from "./pages/ApiReference";
+import PriceCatalog from "./pages/PriceCatalog";
 
 const { Sider, Content } = Layout;
 
@@ -27,6 +28,7 @@ const userRegularItems = [
   { key: "/catalog", label: "模型广场" },
   { key: "/capabilities", label: "网关能力" },
   { key: "/api-reference", label: "接口手册" },
+  { key: "/price-catalog", label: "价格目录" },
   { key: "/routing", label: "路由策略" },
   { key: "/logs", label: "请求日志" },
   { key: "/sessions", label: "会话" },
@@ -37,6 +39,7 @@ const adminRegularItems = [
   { key: "/catalog", label: "模型广场" },
   { key: "/capabilities", label: "网关能力" },
   { key: "/api-reference", label: "接口手册" },
+  { key: "/price-catalog", label: "价格目录" },
   { key: "/logs", label: "请求日志" },
   { key: "/sessions", label: "会话" },
 ];
@@ -146,6 +149,7 @@ export default function App() {
           <Route path="capabilities" element={<Capabilities />} />
           <Route path="api-reference" element={<Navigate to="/api-reference/chat" replace />} />
           <Route path="api-reference/:id" element={<ApiReference />} />
+          <Route path="price-catalog" element={<PriceCatalog />} />
           <Route path="trace/:request_id" element={<Trace />} />
           <Route path="provider-health" element={<Navigate to="/catalog" replace />} />
           <Route path="models" element={<Models />} />

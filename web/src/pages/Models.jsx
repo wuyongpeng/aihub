@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Checkbox, DatePicker, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tooltip, message } from "antd";
+import { Alert, Button, DatePicker, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, message } from "antd";
 import dayjs from "dayjs";
 import { api } from "../api";
 import { when } from "../format";
 import { DrawerFooter, StatusTag, drawerWidth } from "../ui";
+import { costSummary, costUnit, getPriceCatalog, matchPrice } from "../priceCatalog";
 
 function previewID(slug, upstream) {
   if (!slug || !upstream) return "";
@@ -98,7 +99,7 @@ export default function Models() {
       <div className="page-head">
         <div>
           <h1>模型</h1>
-          <p>对外 ID 为供应商/上游模型名。新模型默认停用，填写售价后才能启用。上游成本只作参考，不会自动变成售价。</p>
+          <p>对外 ID 为供应商/上游模型名。新模型默认停用，填写售价后才能启用。成本参考来自上游报价或厂商价格目录，只用于估算，不会自动变成售价。</p>
         </div>
         <Button type="primary" onClick={() => setCreating(true)}>新建</Button>
       </div>
@@ -112,7 +113,7 @@ export default function Models() {
           description={diffs.map((d) => `${d.alias}：${(d.routes || []).map((r) => `${r.slug || r.provider}/${r.upstream_model}`).join("，")}`).join("；")}
         />
       ) : null}
-      <p className="hint">输入价和输出价是管理员保存的对外售价。显示 — 表示还没有生效中的售价。上游有没有返回报价，要看“模型列表”里的上游成本。</p>
+      <p className="hint">输入价和输出价是管理员保存的对外售价。显示 — 表示还没有生效中的售价。成本参考来自上游报价或厂商价格目录，可以在模型详情里查看。</p>
       <div className="toolbar">
         <Select
           value={view}
@@ -252,8 +253,8 @@ export default function Models() {
             <dt>状态</dt><dd><StatusTag value={detail.status} /></dd>
             <dt>当前输入售价</dt><dd>{detail.input_price ?? "未填写"}</dd>
             <dt>当前输出售价</dt><dd>{detail.output_price ?? "未填写"}</dd>
-            <dt>上游输入成本</dt><dd>{detail.input_cost ?? "上游未提供"}</dd>
-            <dt>上游输出成本</dt><dd>{detail.output_cost ?? "上游未提供"}</dd>
+            <dt>成本参考</dt><dd>{costSummary(detail) ? costSummary(detail) + " " + costUnit(detail) : "未提供"}</dd>
+            <dt>成本来源</dt><dd>{detail.cost_source === "catalog" ? "厂商价格目录" : detail.cost_source === "upstream" ? "上游模型列表" : "—"}</dd>
           </dl>
         ) : null}
         <p className="hint">下面是这个模型挂上的上游路由。</p>
@@ -285,7 +286,7 @@ export default function Models() {
         destroyOnClose
       >
         {priceFor?.input_cost != null || priceFor?.output_cost != null ? (
-          <p className="hint">上游成本参考：输入 {priceFor.input_cost ?? "—"} / 输出 {priceFor.output_cost ?? "—"}。这不是售价。</p>
+          <p className="hint">成本参考：{costSummary(priceFor) || "输入 " + (priceFor.input_cost ?? "—") + " / 输出 " + (priceFor.output_cost ?? "—")} {costUnit(priceFor)}。这是厂商成本估算，不是售价。</p>
         ) : null}
         <Form
           form={priceForm}
@@ -344,167 +345,193 @@ export default function Models() {
 
 function CreateModels({ open, providers, onClose, onDone }) {
   const [providerID, setProviderID] = useState(null);
-  const [timeoutMs, setTimeoutMs] = useState(15000);
   const [items, setItems] = useState([]);
-  const [selected, setSelected] = useState([]);
+  const [selectedKeys, setSelectedKeys] = useState([]);
   const [loading, setLoading] = useState(false);
   const [fetchErr, setFetchErr] = useState("");
   const [unsupported, setUnsupported] = useState(false);
   const [manual, setManual] = useState("");
-  const [vendor, setVendor] = useState();
   const [keyword, setKeyword] = useState("");
-  const [added, setAdded] = useState();
   const [summary, setSummary] = useState("");
-  const [protocols, setProtocols] = useState(["chat"]);
+  const [catalog, setCatalog] = useState(null);
+  const [importing, setImporting] = useState(false);
   const provider = providers.find((p) => p.id === providerID);
   const slug = provider?.slug || "";
 
-  const filtered = useMemo(() => items.filter((row) => {
-    if (vendor && row.vendor !== vendor) return false;
-    if (keyword && !`${row.upstream_model} ${row.public_id} ${row.model_name}`.toLowerCase().includes(keyword.toLowerCase())) return false;
-    if (added === "yes" && !row.exists) return false;
-    if (added === "no" && row.exists) return false;
-    return true;
-  }), [items, vendor, keyword, added]);
+  useEffect(() => {
+    if (open) getPriceCatalog().then(setCatalog);
+  }, [open]);
 
-  const vendors = [...new Set(items.map((row) => row.vendor).filter(Boolean))];
-
-  const fetchList = async () => {
-    if (!providerID) {
-      message.error("请先选择供应商");
-      return;
-    }
+  const fetchList = async (id) => {
     setLoading(true);
     setFetchErr("");
     setUnsupported(false);
+    setSummary("");
+    setSelectedKeys([]);
     try {
-      const d = await api(`/providers/${providerID}/model-list`, { method: "POST", body: { timeout_ms: timeoutMs } });
+      const d = await api("/providers/" + id + "/model-list", { method: "POST", body: { timeout_ms: 15000 } });
       setItems(d.items || []);
-      setSelected([]);
       if (!d.ok) {
         setFetchErr(d.error || "读取失败");
         setUnsupported(!!d.unsupported);
       }
     } catch (e) {
+      setItems([]);
       setFetchErr(e.message);
     } finally {
       setLoading(false);
     }
   };
 
+  const filtered = useMemo(() => {
+    const key = keyword.trim().toLowerCase();
+    if (!key) return items;
+    return items.filter((row) => (row.upstream_model + " " + row.public_id + " " + row.model_name).toLowerCase().includes(key));
+  }, [items, keyword]);
+
   const addManual = () => {
-    const name = manual.trim();
-    if (!name || !slug) return;
-    const upstream = name;
+    const upstream = manual.trim();
+    if (!upstream || !slug) return;
+    if (items.some((row) => row.upstream_model === upstream)) {
+      setManual("");
+      return;
+    }
     const vendorName = upstream.includes("/") ? upstream.split("/")[0] : "";
     const modelName = upstream.includes("/") ? upstream.slice(upstream.indexOf("/") + 1) : upstream;
-    setItems((rows) => rows.some((r) => r.upstream_model === upstream) ? rows : [...rows, {
+    const ref = matchPrice(catalog, upstream);
+    setItems((rows) => [...rows, {
       upstream_model: upstream,
       public_id: previewID(slug, upstream),
       vendor: vendorName,
       model_name: modelName,
       exists: false,
+      input_cost: ref?.input,
+      cached_input_cost: ref?.cached_input,
+      output_cost: ref?.output,
+      currency: ref?.currency,
+      price_source: ref ? "catalog" : "",
     }]);
+    setSelectedKeys((keys) => [...keys, upstream]);
     setManual("");
-    setUnsupported(true);
   };
 
   const importSelected = async () => {
-    const chosen = items.filter((row) => selected.includes(row.upstream_model));
-    if (!chosen.length) {
-      message.error("请先勾选要添加的模型");
-      return;
+    const chosen = items.filter((row) => selectedKeys.includes(row.upstream_model));
+    if (!chosen.length) return;
+    setImporting(true);
+    try {
+      const d = await api("/models/import", {
+        method: "POST",
+        body: {
+          provider_id: providerID,
+          client_protocols: provider?.supported_endpoints?.length ? provider.supported_endpoints : ["chat"],
+          items: chosen.map((row) => ({
+            upstream_model: row.upstream_model,
+            vendor: row.vendor,
+            display_name: row.public_id,
+            input_cost: row.input_cost,
+            cached_input_cost: row.cached_input_cost,
+            output_cost: row.output_cost,
+            currency: row.currency,
+            cost_source: row.price_source,
+          })),
+        },
+      });
+      setSummary(d.summary || "");
+      const byName = Object.fromEntries((d.items || []).map((row) => [row.upstream_model, row]));
+      setItems((rows) => rows.map((row) => {
+        const hit = byName[row.upstream_model];
+        if (!hit) return row;
+        const added = hit.status === "created" || hit.status === "exists";
+        return { ...row, exists: added, result: hit.status === "created" ? "已添加" : hit.status === "exists" ? "已存在" : hit.message };
+      }));
+      setSelectedKeys([]);
+      onDone();
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setImporting(false);
     }
-    const d = await api("/models/import", {
-      method: "POST",
-      body: {
-        provider_id: providerID,
-        client_protocols: protocols,
-        items: chosen.map((row) => ({
-          upstream_model: row.upstream_model,
-          vendor: row.vendor,
-          display_name: row.public_id,
-          input_cost: row.input_cost,
-          output_cost: row.output_cost,
-        })),
-      },
-    });
-    setSummary(d.summary || "");
-    const byName = Object.fromEntries((d.items || []).map((row) => [row.upstream_model, row]));
-    setItems((rows) => rows.map((row) => {
-      const hit = byName[row.upstream_model];
-      if (!hit) return row;
-      return { ...row, exists: hit.status === "created" || hit.status === "exists", result: hit.status === "exists" ? "已存在" : hit.status === "created" ? "已添加" : hit.message };
-    }));
-    message.success(d.summary || "已提交");
   };
 
   return (
-    <Modal title="新建模型" open={open} onCancel={onClose} width={920} footer={null} destroyOnClose>
-      <Space wrap style={{ marginBottom: 12 }}>
-        <Select
-          style={{ width: 220 }}
-          placeholder="选择供应商"
-          value={providerID}
-          onChange={(v) => {
-            const next = providers.find((p) => p.id === v);
-            setProviderID(v);
-            setProtocols(next?.supported_endpoints?.length ? next.supported_endpoints : ["chat"]);
-            setItems([]);
-            setSelected([]);
-            setFetchErr("");
-            setSummary("");
-          }}
-          options={providers.map((p) => ({ value: p.id, label: p.name }))}
-        />
-        <InputNumber min={1000} max={60000} value={timeoutMs} onChange={(v) => setTimeoutMs(v || 15000)} addonAfter="毫秒" />
-        <Select mode="multiple" style={{ minWidth: 180 }} value={protocols} onChange={setProtocols} options={["chat", "responses", "messages"].map((v) => ({ value: v, label: v }))} />
-        <Button type="primary" loading={loading} onClick={fetchList}>读取上游模型列表</Button>
-        <Button onClick={fetchList} disabled={!fetchErr}>重试</Button>
-      </Space>
-      {fetchErr ? <Alert type="error" showIcon message={fetchErr} style={{ marginBottom: 12 }} /> : null}
-      {unsupported || fetchErr ? (
-        <Space style={{ marginBottom: 12 }}>
-          <Input placeholder="手动添加上游模型名" value={manual} onChange={(e) => setManual(e.target.value)} style={{ width: 280 }} />
+    <Modal
+      title="新建模型"
+      open={open}
+      onCancel={onClose}
+      width={760}
+      destroyOnClose
+      footer={[
+        <Button key="close" onClick={onClose}>关闭</Button>,
+        <Button key="add" type="primary" disabled={!selectedKeys.length} loading={importing} onClick={importSelected}>
+          添加选中的 {selectedKeys.length} 个模型
+        </Button>,
+      ]}
+    >
+      <Select
+        showSearch
+        style={{ width: "100%", marginBottom: 12 }}
+        placeholder="选择供应商，自动读取它的模型列表"
+        value={providerID}
+        optionFilterProp="label"
+        onChange={(v) => {
+          setProviderID(v);
+          setItems([]);
+          setSelectedKeys([]);
+          setFetchErr("");
+          setSummary("");
+          setKeyword("");
+          fetchList(v);
+        }}
+        options={providers.map((p) => ({ value: p.id, label: p.name }))}
+      />
+      {fetchErr ? <Alert type={unsupported ? "info" : "error"} showIcon message={fetchErr} style={{ marginBottom: 12 }} /> : null}
+      {unsupported ? (
+        <Space.Compact style={{ width: "100%", marginBottom: 12 }}>
+          <Input placeholder="手动填写上游模型名，例如 doubao-seed-2.1-pro-260115" value={manual} onChange={(e) => setManual(e.target.value)} onPressEnter={addManual} />
           <Button onClick={addManual}>加入列表</Button>
-        </Space>
+        </Space.Compact>
       ) : null}
-      <Space wrap style={{ marginBottom: 12 }}>
-        <Select allowClear placeholder="作者" style={{ width: 140 }} value={vendor} onChange={setVendor} options={vendors.map((v) => ({ value: v, label: v }))} />
-        <Input allowClear placeholder="名称关键字" value={keyword} onChange={(e) => setKeyword(e.target.value)} style={{ width: 180 }} />
-        <Select allowClear placeholder="是否已添加" style={{ width: 140 }} value={added} onChange={setAdded} options={[{ value: "yes", label: "已添加" }, { value: "no", label: "未添加" }]} />
-        <Button onClick={() => setSelected(filtered.map((r) => r.upstream_model))}>全选当前结果</Button>
-        <Button onClick={() => setSelected(filtered.map((r) => r.upstream_model).filter((id) => !selected.includes(id)))}>反选</Button>
-        <Button onClick={() => setSelected([])}>清空</Button>
-        <Button type="primary" onClick={importSelected}>一键添加</Button>
-      </Space>
-      {summary ? <Alert type="info" showIcon message={summary} style={{ marginBottom: 12 }} /> : null}
+      {summary ? <Alert type="success" showIcon message={summary} style={{ marginBottom: 12 }} /> : null}
+      {items.length > 8 ? (
+        <Input allowClear placeholder="搜索模型名" value={keyword} onChange={(e) => setKeyword(e.target.value)} style={{ width: 240, marginBottom: 8 }} />
+      ) : null}
       <Table
         size="small"
         rowKey="upstream_model"
-        pagination={false}
+        loading={loading}
+        pagination={items.length > 10 ? { pageSize: 10, size: "small" } : false}
         dataSource={filtered}
         scroll={{ y: 360 }}
+        rowSelection={{
+          selectedRowKeys: selectedKeys,
+          onChange: setSelectedKeys,
+          getCheckboxProps: (row) => ({ disabled: !!row.exists }),
+        }}
+        locale={{ emptyText: providerID ? (loading ? "正在读取…" : "没有模型") : "请先选择供应商" }}
         columns={[
-          {
-            title: "",
-            width: 40,
-            render: (_, row) => (
-              <Checkbox
-                checked={selected.includes(row.upstream_model)}
-                onChange={(e) => setSelected((cur) => e.target.checked ? [...cur, row.upstream_model] : cur.filter((id) => id !== row.upstream_model))}
-              />
-            ),
-          },
           { title: "上游模型名", dataIndex: "upstream_model" },
           { title: "对外 ID", dataIndex: "public_id", render: (v, row) => v || previewID(slug, row.upstream_model) },
-          { title: "作者", dataIndex: "vendor", render: (v) => v || "—" },
-          { title: "是否已存在", dataIndex: "exists", width: 110, render: (v, row) => row.result || (v ? "已存在" : "未添加") },
+          {
+            title: "参考价",
+            width: 250,
+            render: (_, row) => {
+              const text = costSummary(row);
+              if (!text) return <span className="hint">未收录</span>;
+              return (
+                <span>
+                  {text} <span className="hint">{costUnit(row)}</span>
+                  {row.price_source === "catalog" ? <Tag style={{ marginLeft: 4 }}>目录</Tag> : null}
+                </span>
+              );
+            },
+          },
+          { title: "状态", width: 90, render: (_, row) => (row.exists ? <Tag color="default">{row.result || "已存在"}</Tag> : row.result ? <Tag color="red">{row.result}</Tag> : <span className="hint">未添加</span>) },
         ]}
       />
-      <div style={{ marginTop: 12, textAlign: "right" }}>
-        <Button onClick={onDone}>完成</Button>
-      </div>
+      <p className="hint" style={{ marginTop: 8, marginBottom: 0 }}>
+        参考价来自厂商公开定价，用于估算成本，不是对外售价。新添加的模型默认停用，需要在模型页填写售价后启用。
+      </p>
     </Modal>
   );
 }

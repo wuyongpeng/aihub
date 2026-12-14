@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"aihub/internal/catalog"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -19,7 +21,10 @@ type UpstreamModel struct {
 	ModelName     string   `json:"model_name"`
 	Exists        bool     `json:"exists"`
 	InputCost     *float64 `json:"input_cost,omitempty"`
+	CachedInput   *float64 `json:"cached_input_cost,omitempty"`
 	OutputCost    *float64 `json:"output_cost,omitempty"`
+	Currency      string   `json:"currency,omitempty"`
+	PriceSource   string   `json:"price_source,omitempty"`
 }
 
 type ModelSnapshot struct {
@@ -36,7 +41,10 @@ type ImportItem struct {
 	Vendor        string   `json:"vendor"`
 	DisplayName   string   `json:"display_name"`
 	InputCost     *float64 `json:"input_cost"`
+	CachedInput   *float64 `json:"cached_input_cost"`
 	OutputCost    *float64 `json:"output_cost"`
+	Currency      string   `json:"currency"`
+	CostSource    string   `json:"cost_source"`
 }
 
 type ImportResult struct {
@@ -98,7 +106,7 @@ func (s *PG) MarkExisting(ctx context.Context, providerID int64, items []Upstrea
 }
 
 func (s *PG) ImportModels(ctx context.Context, providerID int64, protocols []string, items []ImportItem) ([]ImportResult, error) {
-	slug, _, _, _, _, status, err := s.ProviderUpstream(ctx, providerID)
+	slug, _, _, base, _, status, err := s.ProviderUpstream(ctx, providerID)
 	if err != nil {
 		return nil, err
 	}
@@ -159,8 +167,20 @@ func (s *PG) ImportModels(ctx context.Context, providerID int64, protocols []str
 			out = append(out, res)
 			continue
 		}
-		if item.InputCost != nil || item.OutputCost != nil {
-			_ = s.SaveUpstreamCost(ctx, id, item.InputCost, item.OutputCost, "upstream")
+		cost := item
+		if cost.InputCost == nil && cost.OutputCost == nil {
+			// 上游模型列表没有报价时，用内置价格目录作为参考成本。
+			if ref := catalog.MatchFor(upstream, base); ref != nil {
+				cost.InputCost, cost.CachedInput, cost.OutputCost = &ref.Input, ref.CachedInput, &ref.Output
+				cost.Currency = ref.Currency
+				cost.CostSource = "catalog"
+			}
+		}
+		if cost.InputCost != nil || cost.OutputCost != nil || cost.CachedInput != nil {
+			if cost.CostSource == "" {
+				cost.CostSource = "upstream"
+			}
+			_ = s.SaveUpstreamCost(ctx, id, cost.InputCost, cost.CachedInput, cost.OutputCost, cost.Currency, cost.CostSource)
 		}
 		res.Status = "created"
 		res.ID = id
@@ -196,16 +216,18 @@ func (s *PG) insertImported(ctx context.Context, providerID int64, publicID, ups
 	return id, nil
 }
 
-func (s *PG) SaveUpstreamCost(ctx context.Context, modelID int64, input, output *float64, source string) error {
+func (s *PG) SaveUpstreamCost(ctx context.Context, modelID int64, input, cachedInput, output *float64, currency, source string) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO model_upstream_costs (model_id, input_cost, output_cost, source, updated_at)
-		VALUES ($1,$2,$3,$4,now())
+		INSERT INTO model_upstream_costs (model_id, input_cost, cached_input_cost, output_cost, currency, source, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,now())
 		ON CONFLICT (model_id) DO UPDATE SET
 			input_cost = EXCLUDED.input_cost,
+			cached_input_cost = EXCLUDED.cached_input_cost,
 			output_cost = EXCLUDED.output_cost,
+			currency = EXCLUDED.currency,
 			source = EXCLUDED.source,
 			updated_at = now()
-	`, modelID, input, output, source)
+	`, modelID, input, cachedInput, output, currency, source)
 	return err
 }
 

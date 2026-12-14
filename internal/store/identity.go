@@ -243,7 +243,9 @@ func (s *PG) boundRoute(ctx context.Context, hit modelHit) (*Route, error) {
 	)
 	err := s.pool.QueryRow(ctx, `
 		SELECT p.id, p.name, p.protocol_family, p.supports_responses, p.supported_endpoints, p.base_url, p.path_prefix, p.upstream_key_enc,
-		       p.timeout_first_byte_ms, p.timeout_idle_ms, p.timeout_total_ms, c.input_cost
+		       p.timeout_first_byte_ms, p.timeout_idle_ms, p.timeout_total_ms,
+		       -- 价格目录只是参考值，币种也不统一，不参与按成本排序。
+		       CASE WHEN c.source = 'catalog' THEN NULL ELSE c.input_cost END
 		FROM providers p
 		LEFT JOIN model_upstream_costs c ON c.model_id=$2
 		WHERE p.id=$1 AND p.status='active'

@@ -1,14 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { Alert, Button, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Table, message } from "antd";
+import { Alert, Button, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, message } from "antd";
 import { api } from "../api";
 import { DrawerFooter, StatusTag, drawerWidth } from "../ui";
 import { presetFor, providerPresets } from "../providerPresets";
+import { costSummary, costUnit } from "../priceCatalog";
 
 const blank = { status: "active" };
-
-function costText(v) {
-  return v == null ? "上游未提供" : v;
-}
 
 export default function Providers() {
   const [items, setItems] = useState([]);
@@ -351,7 +348,7 @@ export default function Providers() {
         onClose={() => setListing(null)}
         extra={listing ? <Button loading={listLoading} onClick={() => fetchModels(listing)}>重试</Button> : null}
       >
-        <p className="hint">上游成本只在模型列表返回了报价时显示。OpenAI 兼容接口通常只返回模型名，这时会写“上游未提供”。</p>
+        <p className="hint">参考价来自上游模型列表的报价或厂商价格目录，每百万 token 计，只用于估算成本。</p>
         {listErr ? <Alert type="error" showIcon message={listErr} style={{ marginBottom: 12 }} /> : null}
         {unsupported ? (
           <>
@@ -383,8 +380,12 @@ export default function Providers() {
             { title: "上游模型名", dataIndex: "upstream_model" },
             { title: "对外 ID", dataIndex: "public_id" },
             { title: "作者", dataIndex: "vendor", render: (v) => v || "—" },
-            { title: "上游输入成本", dataIndex: "input_cost", render: costText },
-            { title: "上游输出成本", dataIndex: "output_cost", render: costText },
+            {
+              title: "参考价",
+              render: (_, row) => (costSummary(row) ? (
+                <span>{costSummary(row)} <span className="hint">{costUnit(row)}</span>{row.price_source === "catalog" ? <Tag style={{ marginLeft: 4 }}>目录</Tag> : null}</span>
+              ) : <span className="hint">未收录</span>),
+            },
             { title: "是否已添加", dataIndex: "exists", width: 110, render: (v) => (v ? "已存在" : "未添加") },
           ]}
         />

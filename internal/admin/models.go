@@ -11,9 +11,20 @@ import (
 	"strings"
 	"time"
 
+	"aihub/internal/catalog"
 	"aihub/internal/proxy"
 	"aihub/internal/store"
 )
+
+// priceCatalog 返回内置的厂商参考价，供控制台展示和手动添加模型时填充成本参考。
+func (a *API) priceCatalog(w http.ResponseWriter, r *http.Request) {
+	c, err := catalog.Load()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeData(w, 200, c)
+}
 
 func (a *API) fetchProviderModels(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
@@ -169,6 +180,19 @@ func SplitProviderURL(base, prefix string) (string, string) {
 	return origin, path
 }
 
+// applyCatalog 在上游没有返回报价时，用内置价格目录补上参考成本。
+func applyCatalog(item *store.UpstreamModel, base string) {
+	if item.InputCost != nil || item.OutputCost != nil {
+		// 兼容接口里的 pricing 字段按惯例是美元、每 token 计价。
+		item.Currency, item.PriceSource = "USD", "upstream"
+		return
+	}
+	if ref := catalog.MatchFor(item.UpstreamModel, base); ref != nil {
+		item.InputCost, item.CachedInput, item.OutputCost = &ref.Input, ref.CachedInput, &ref.Output
+		item.Currency, item.PriceSource = ref.Currency, "catalog"
+	}
+}
+
 func fetchUpstreamModels(ctx context.Context, family, base, prefix, key, slug string) ([]store.UpstreamModel, bool, error) {
 	status, body, err := fetchModels(ctx, family, base, prefix, key)
 	if err != nil {
@@ -203,6 +227,7 @@ func fetchUpstreamModels(ctx context.Context, family, base, prefix, key, slug st
 			ModelName:     modelName,
 		}
 		item.InputCost, item.OutputCost = upstreamPrices(row)
+		applyCatalog(&item, base)
 		items = append(items, item)
 	}
 	if items == nil {
