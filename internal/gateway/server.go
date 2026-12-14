@@ -599,6 +599,9 @@ func splitLatency(rec usage.Record) usage.LatencySplit {
 	if rec.IsStream && rec.GatewayTTFTMs != nil && rec.TotalDurationMs > *rec.GatewayTTFTMs {
 		out.StreamMs = rec.TotalDurationMs - *rec.GatewayTTFTMs
 	}
+	if rec.UpstreamReasoningFirst != nil && rec.UpstreamFirstContent != nil && *rec.UpstreamFirstContent > *rec.UpstreamReasoningFirst {
+		out.ReasoningMs = *rec.UpstreamFirstContent - *rec.UpstreamReasoningFirst
+	}
 	return out
 }
 
@@ -647,6 +650,7 @@ func fillRecord(rec *usage.Record, out proxy.Output, price *store.Price) {
 	rec.GatewayTTFTMs = usage.MsPtr(out.GatewayTTFT, out.HasGatewayTTFT)
 	rec.UpstreamTTFTMs = usage.MsPtr(out.UpstreamTTFT, out.HasUpstreamTTFT)
 	rec.UpstreamFirstContent = usage.MsPtr(out.FirstContent, out.HasFirstContent)
+	rec.UpstreamReasoningFirst = usage.MsPtr(out.ReasoningFirst, out.HasReasoningFirst)
 	if out.ChunkGapAvg > 0 || out.ChunkGapMax > 0 {
 		rec.ChunkGapAvgMs = usage.MsPtr(out.ChunkGapAvg, true)
 		rec.ChunkGapMaxMs = usage.MsPtr(out.ChunkGapMax, true)

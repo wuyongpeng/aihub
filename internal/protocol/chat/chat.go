@@ -77,15 +77,19 @@ func IsInjectedUsageOnly(ev sse.Event) bool {
 }
 
 type Observer struct {
-	saw    bool
-	finish string
-	in     *int64
-	out    *int64
-	total  *int64
-	raw    []byte
+	saw bool
+	// sawReasoning 表示收到了思考过程的增量（reasoning_content）。
+	sawReasoning bool
+	finish       string
+	in           *int64
+	out          *int64
+	total        *int64
+	raw          []byte
 }
 
 func (o *Observer) SawContent() bool { return o.saw }
+
+func (o *Observer) SawReasoning() bool { return o.sawReasoning }
 
 func (o *Observer) FinishReason() string { return o.finish }
 
@@ -100,7 +104,8 @@ func (o *Observer) Observe(ev sse.Event) {
 	var chunk struct {
 		Choices []struct {
 			Delta struct {
-				Content *string `json:"content"`
+				Content          *string `json:"content"`
+				ReasoningContent *string `json:"reasoning_content"`
 			} `json:"delta"`
 			FinishReason *string `json:"finish_reason"`
 		} `json:"choices"`
@@ -117,6 +122,9 @@ func (o *Observer) Observe(ev sse.Event) {
 		// 只有 role、没有 content 的 chunk 不算内容首 token。空字符串也不算。
 		if c.Delta.Content != nil && *c.Delta.Content != "" {
 			o.saw = true
+		}
+		if c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "" {
+			o.sawReasoning = true
 		}
 		if c.FinishReason != nil && *c.FinishReason != "" {
 			o.finish = MapFinish(*c.FinishReason)

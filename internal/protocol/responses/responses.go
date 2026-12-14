@@ -36,15 +36,17 @@ func PrepareUpstream(body []byte, upstreamModel string) ([]byte, error) {
 }
 
 type Observer struct {
-	saw    bool
-	finish string
-	in     *int64
-	out    *int64
-	total  *int64
-	raw    []byte
+	saw          bool
+	sawReasoning bool
+	finish       string
+	in           *int64
+	out          *int64
+	total        *int64
+	raw          []byte
 }
 
 func (o *Observer) SawContent() bool               { return o.saw }
+func (o *Observer) SawReasoning() bool             { return o.sawReasoning }
 func (o *Observer) FinishReason() string           { return o.finish }
 func (o *Observer) Usage() (in, out, total *int64) { return o.in, o.out, o.total }
 func (o *Observer) UsageRaw() []byte               { return o.raw }
@@ -75,6 +77,9 @@ func (o *Observer) Observe(ev sse.Event) {
 	}
 	if typ == "response.output_text.delta" {
 		o.saw = true
+	}
+	if typ == "response.reasoning_summary_text.delta" || typ == "response.reasoning_text.delta" {
+		o.sawReasoning = true
 	}
 	if typ == "response.completed" || typ == "response.incomplete" {
 		if p.Response.Usage != nil {

@@ -101,7 +101,7 @@ export default function Playground() {
         queue.current = { text: "", reasoning: "" };
         pendingText.current = 0;
         pendingReasoning.current = 0;
-        setLive({ text: "", reasoning: "", deltas: 0, reasoningDeltas: 0, keepalives: 0, firstMs: null, lastGap: null, maxGap: 0 });
+        setLive({ text: "", reasoning: "", deltas: 0, reasoningDeltas: 0, keepalives: 0, firstMs: null, reasoningFirstMs: null, contentFirstMs: null, lastGap: null, maxGap: 0 });
         const data = await streamApi("/playground/stream", body, {
           onDelta: (d) => {
             if (d.kind === "reasoning") {
@@ -116,6 +116,8 @@ export default function Playground() {
               deltas: prev.deltas + 1,
               reasoningDeltas: prev.reasoningDeltas + (d.kind === "reasoning" ? 1 : 0),
               firstMs: prev.firstMs ?? d.t,
+              reasoningFirstMs: d.kind === "reasoning" ? (prev.reasoningFirstMs ?? d.t) : prev.reasoningFirstMs,
+              contentFirstMs: d.kind === "reasoning" ? prev.contentFirstMs : (prev.contentFirstMs ?? d.t),
               lastGap: d.gap,
               maxGap: Math.max(prev.maxGap, d.gap || 0),
             }));
@@ -204,6 +206,8 @@ export default function Playground() {
               <h3>流式过程</h3>
               <dl className="play-meta">
                 <div><dt>首段到达</dt><dd>{show(live.firstMs, " ms")}</dd></div>
+                <div><dt>思考首字</dt><dd>{show(live.reasoningFirstMs, " ms")}</dd></div>
+                <div><dt>正文首字</dt><dd>{show(live.contentFirstMs, " ms")}</dd></div>
                 <div><dt>最近包间隔</dt><dd>{show(live.lastGap, " ms")}</dd></div>
                 <div><dt>最大包间隔</dt><dd>{show(live.maxGap, " ms")}</dd></div>
                 <div><dt>已收到</dt><dd>{live.deltas} 段，其中思考 {live.reasoningDeltas || 0} 段</dd></div>

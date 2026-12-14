@@ -110,6 +110,8 @@ type Output struct {
 	GatewayTTFT        time.Duration
 	UpstreamTTFT       time.Duration
 	FirstContent       time.Duration
+	ReasoningFirst     time.Duration
+	HasReasoningFirst  bool
 	HasGatewayTTFT     bool
 	HasUpstreamTTFT    bool
 	HasFirstContent    bool

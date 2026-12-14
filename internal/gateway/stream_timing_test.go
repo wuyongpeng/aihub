@@ -19,6 +19,9 @@ func TestStreamFirstByteAndAcceptHeader(t *testing.T) {
 		encoding = r.Header.Get("Accept-Encoding")
 		w.Header().Set("Content-Type", "text/event-stream")
 		f := w.(http.Flusher)
+		time.Sleep(200 * time.Millisecond)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"想一想\"}}]}\n\n"))
+		f.Flush()
 		for _, piece := range []string{"你", "好", "！"} {
 			time.Sleep(200 * time.Millisecond)
 			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"" + piece + "\"}}]}\n\n"))
@@ -52,7 +55,14 @@ func TestStreamFirstByteAndAcceptHeader(t *testing.T) {
 	if rec.UpstreamTTFTMs == nil || *rec.UpstreamTTFTMs > 500 {
 		t.Fatalf("first byte measured at %v ms, want well under the 600 ms stream", rec.UpstreamTTFTMs)
 	}
-	if rec.TotalDurationMs < 500 {
+	if rec.TotalDurationMs < 700 {
 		t.Fatalf("total %d ms, upstream chunks did not arrive over time", rec.TotalDurationMs)
+	}
+	// 思考首字在第一段，正文首字在其后 200 毫秒；调用过程的拆分里要有这段思考时间。
+	if rec.UpstreamReasoningFirst == nil || rec.UpstreamFirstContent == nil || *rec.UpstreamFirstContent-*rec.UpstreamReasoningFirst < 150 {
+		t.Fatalf("reasoning %v content %v", rec.UpstreamReasoningFirst, rec.UpstreamFirstContent)
+	}
+	if split := splitLatency(rec); split.ReasoningMs < 150 {
+		t.Fatalf("reasoning split %d", split.ReasoningMs)
 	}
 }

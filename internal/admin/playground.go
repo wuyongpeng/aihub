@@ -186,10 +186,12 @@ type playgroundStreamWriter struct {
 	text      strings.Builder
 	deltas    int
 	// reasoningDeltas 是思考过程的段数，用来判断模型是否在流式输出思考过程。
-	reasoningDeltas int
-	keepalives      int
-	firstMs         int64
-	maxGapMs        int64
+	reasoningDeltas  int
+	keepalives       int
+	firstMs          int64
+	maxGapMs         int64
+	reasoningFirstMs int64
+	contentFirstMs   int64
 }
 
 func newPlaygroundStreamWriter(w http.ResponseWriter, protocol string) *playgroundStreamWriter {
@@ -235,6 +237,11 @@ func (s *playgroundStreamWriter) Write(b []byte) (int, error) {
 		var gap int64
 		if kind == "" {
 			s.text.WriteString(text)
+			if s.contentFirstMs == 0 {
+				s.contentFirstMs = t
+			}
+		} else if s.reasoningFirstMs == 0 {
+			s.reasoningFirstMs = t
 		}
 		if !s.last.IsZero() {
 			gap = now.Sub(s.last).Milliseconds()
@@ -284,7 +291,8 @@ func (s *playgroundStreamWriter) finish(base map[string]any) map[string]any {
 	base["text"] = text
 	base["raw"] = raw
 	base["timing"] = map[string]any{
-		"deltas": s.deltas, "reasoning_deltas": s.reasoningDeltas, "keepalives": s.keepalives, "first_ms": s.firstMs, "max_gap_ms": s.maxGapMs,
+		"deltas": s.deltas, "reasoning_deltas": s.reasoningDeltas,
+		"reasoning_first_ms": s.reasoningFirstMs, "content_first_ms": s.contentFirstMs, "keepalives": s.keepalives, "first_ms": s.firstMs, "max_gap_ms": s.maxGapMs,
 	}
 	s.emit("done", base)
 	return base

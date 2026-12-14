@@ -28,6 +28,8 @@ type LatencySplit struct {
 	GatewayMs  int64 `json:"gateway_ms"`
 	UpstreamMs int64 `json:"upstream_ms"`
 	StreamMs   int64 `json:"stream_ms"`
+	// ReasoningMs 是从第一个思考 token 到第一个正文 token 的时间，模型没有流式输出思考过程时为 0。
+	ReasoningMs int64 `json:"reasoning_ms"`
 }
 
 // StreamRhythm 保存首包时间和不超过 200 个包间隔采样，不保存分片内容。

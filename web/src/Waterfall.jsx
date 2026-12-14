@@ -4,6 +4,7 @@ import { Tooltip } from "antd";
 // 阶段类型到颜色的固定映射。改颜色只需要改这里。
 export const KIND = {
   gateway: { color: "#878787", label: "网关到供应商", hint: "从收到请求到和供应商建立连接：鉴权、限流、选择路由、协议转换，以及 DNS、TCP 和 TLS 握手。通常只有几十毫秒；每次都重新握手说明连接没有复用，网关内部处理变长时检查限流查询和目录缓存。" },
+  reasoning: { color: "#C98BD9", label: "思考过程", hint: "模型先输出思考过程（reasoning_content），正文还没开始。这段时间的长短取决于模型的思考量；思考首字到达时页面上就能看到“思考中”。" },
   ttft: { color: "#7F77DD", label: "等待首包", hint: "从请求发出到收到上游第一个字节，包含供应商排队和 prefill，这两部分网关分不开。有多次尝试时，这一段也包含失败和切换的时间。" },
   decode: { color: "#1D9E75", label: "流式输出", hint: "decode 阶段，时长约等于输出 token 数除以生成速度。包间延迟突然变大，通常是供应商限速或网络抖动。" },
   attempt: { color: "#D85A30", label: "上游尝试", hint: "网关向某个上游发起的一次请求。失败后会切换到下一个路由再试一次。" },
@@ -69,6 +70,21 @@ export function buildRows(data) {
         cursor += dur;
       });
     }
+  }
+  if (stream && Number(data.latency?.reasoning_ms) > 0) {
+    // 思考模型先输出思考过程，再把流式输出拆成思考和正文两段。
+    const thinking = Math.min(Number(data.latency.reasoning_ms), Number(stream.duration_ms) || 0);
+    rows.push({
+      key: "reasoning", label: "思考过程", kind: "reasoning", depth: 0,
+      start: startOf(stream), dur: thinking, result: stream.result,
+      reason: stream.reason, advice: stream.advice, provider: stream.provider, upstreamModel: stream.upstream_model,
+    });
+    rows.push({
+      key: "stage:stream", label: "正文输出", kind: "decode", depth: 0,
+      start: startOf(stream) + thinking, dur: (Number(stream.duration_ms) || 0) - thinking, result: stream.result,
+      reason: stream.reason, advice: stream.advice, provider: stream.provider, upstreamModel: stream.upstream_model,
+    });
+    return rows;
   }
   pushStage(stream);
   return rows;

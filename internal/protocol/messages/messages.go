@@ -41,14 +41,16 @@ type tokenUsage struct {
 }
 
 type Observer struct {
-	saw    bool
-	finish string
-	in     *int64
-	out    *int64
-	raw    []byte
+	saw          bool
+	sawReasoning bool
+	finish       string
+	in           *int64
+	out          *int64
+	raw          []byte
 }
 
 func (o *Observer) SawContent() bool     { return o.saw }
+func (o *Observer) SawReasoning() bool   { return o.sawReasoning }
 func (o *Observer) FinishReason() string { return o.finish }
 func (o *Observer) UsageRaw() []byte     { return o.raw }
 
@@ -117,6 +119,9 @@ func (o *Observer) Observe(ev sse.Event) {
 		}
 	case "content_block_delta":
 		if p.Delta.Type == "text_delta" {
+			if p.Delta.Type == "thinking_delta" {
+				o.sawReasoning = true
+			}
 			o.saw = true
 		}
 	}

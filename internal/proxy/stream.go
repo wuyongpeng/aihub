@@ -47,6 +47,7 @@ func (w *firstByteWatch) mark() (late bool) {
 type streamObserver interface {
 	Observe(ev sse.Event)
 	SawContent() bool
+	SawReasoning() bool
 	FinishReason() string
 	Usage() (in, out, total *int64)
 }
@@ -419,11 +420,15 @@ func deltaText(data string) string {
 }
 
 func note(obs streamObserver, ev sse.Event, now, upstreamStarted time.Time, out *Output) {
-	before := obs.SawContent()
+	before, beforeReasoning := obs.SawContent(), obs.SawReasoning()
 	obs.Observe(ev)
 	if !before && obs.SawContent() && !out.HasFirstContent {
 		out.HasFirstContent = true
 		out.FirstContent = now.Sub(upstreamStarted)
+	}
+	if !beforeReasoning && obs.SawReasoning() && !out.HasReasoningFirst {
+		out.HasReasoningFirst = true
+		out.ReasoningFirst = now.Sub(upstreamStarted)
 	}
 }
 
