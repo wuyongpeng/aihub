@@ -342,3 +342,30 @@ body { overflow-x: auto; }
 
 /* 调用过程页的请求和响应正文 */
 .payload { margin: 0; max-height: 420px; overflow: auto; padding: 10px 12px; background: #f7f8f7; border: 1px solid #e4eae7; border-radius: 8px; font-family: "SFMono-Regular", Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
+
+/* 调用耗时瀑布图 */
+.wf-summary { display: flex; flex-wrap: wrap; gap: 14px; color: #4a5350; font-size: 13px; }
+.wf-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 10px; font-size: 12px; color: #4a5350; }
+.wf-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.wf-swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.wf-scroll { overflow-x: auto; }
+.wf { position: relative; }
+.wf-axis, .wf-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: center; gap: 8px; }
+.wf-axis { margin-bottom: 4px; }
+.wf-track { position: relative; height: 22px; background: #f1f4f2; border-radius: 4px; }
+.wf-axis .wf-track { background: transparent; height: 18px; }
+.wf-tick { position: absolute; transform: translateX(-50%); font-size: 12px; color: #66706c; }
+.wf-tick:first-child { transform: none; }
+.wf-row { cursor: pointer; border-radius: 6px; }
+.wf-row:hover, .wf-selected { background: #eef5f3; }
+.wf-label { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1c2430; }
+.wf-sub .wf-label { padding-left: 12px; color: #4a5350; }
+.wf-bar { position: absolute; top: 3px; bottom: 3px; border-radius: 3px; min-width: 2px; }
+.wf-bar.wf-error { outline: 2px solid #d4534a; outline-offset: 1px; }
+.wf-over { position: absolute; top: 1px; bottom: 1px; border: 2px dashed #d4534a; border-radius: 4px; pointer-events: none; }
+.wf-fail-mark { color: #d4534a; }
+.wf-baseline { position: absolute; top: 22px; bottom: 0; border-left: 2px dashed #1f6f64; pointer-events: none; }
+.wf-baseline span { position: absolute; top: -18px; left: 4px; font-size: 12px; color: #1f6f64; white-space: nowrap; }
+.wf-detail { margin-top: 12px; padding: 10px 14px; background: #f7f8f7; border-radius: 8px; font-size: 13px; line-height: 1.7; }
+.wf-detail span { margin-left: 10px; color: #66706c; }
+.wf-detail p { margin: 6px 0 0; }

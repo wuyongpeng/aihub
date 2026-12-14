@@ -215,10 +215,11 @@ func (s *PG) UsageByRequest(ctx context.Context, requestID string) (map[string]a
 	var input, output, total *int64
 	var ttft, dur *int64
 	var stream bool
+	var model string
 	err := s.pool.QueryRow(ctx, `
-		SELECT input_tokens, output_tokens, total_tokens, gateway_ttft_ms, total_duration_ms, is_stream
+		SELECT input_tokens, output_tokens, total_tokens, gateway_ttft_ms, total_duration_ms, is_stream, COALESCE(model_alias,'')
 		FROM usage_records WHERE request_id=$1 ORDER BY id DESC LIMIT 1
-	`, requestID).Scan(&input, &output, &total, &ttft, &dur, &stream)
+	`, requestID).Scan(&input, &output, &total, &ttft, &dur, &stream, &model)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -227,7 +228,7 @@ func (s *PG) UsageByRequest(ctx context.Context, requestID string) (map[string]a
 	}
 	return map[string]any{
 		"input_tokens": input, "output_tokens": output, "total_tokens": total,
-		"ttft_ms": ttft, "duration_ms": dur, "stream": stream,
+		"ttft_ms": ttft, "duration_ms": dur, "stream": stream, "model": model,
 	}, nil
 }
 

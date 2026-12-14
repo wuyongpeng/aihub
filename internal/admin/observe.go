@@ -229,6 +229,11 @@ func (a *API) getTrace(w http.ResponseWriter, r *http.Request) {
 			"result":      st.Result,
 			"result_text": copy.Results[st.Result],
 			"duration_ms": st.DurationMs,
+			// 相对请求开始的起点，瀑布图按它定位时间条。
+			"started_ms": st.StartedAt.Sub(row.CreatedAt).Milliseconds(),
+		}
+		if st.StartedAt.Before(row.CreatedAt) {
+			item["started_ms"] = int64(0)
 		}
 		if item["name"] == "" {
 			item["name"] = st.ID
@@ -272,11 +277,14 @@ func (a *API) getTrace(w http.ResponseWriter, r *http.Request) {
 		attempts = append(attempts, item)
 	}
 	out := map[string]any{
-		"request_id": row.RequestID,
-		"status":     row.Status,
-		"stages":     stages,
-		"attempts":   attempts,
-		"latency":    row.Latency,
+		"request_id":     row.RequestID,
+		"status":         row.Status,
+		"error_code":     row.ErrorCode,
+		"provider":       row.Provider,
+		"upstream_model": row.UpstreamModel,
+		"stages":         stages,
+		"attempts":       attempts,
+		"latency":        row.Latency,
 	}
 	if row.Stream != nil {
 		out["stream"] = row.Stream
