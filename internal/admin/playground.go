@@ -115,7 +115,8 @@ func (a *API) playgroundPrincipal(r *http.Request, tokenID int64) (*store.Princi
 		if err != nil {
 			return nil, "", errString("令牌不存在")
 		}
-		if requestRole(r) != "admin" && token.UserID != userID {
+		// 游乐场只能用自己账号的令牌，管理员也不能代用别人的令牌发起调用。
+		if token.UserID != userID {
 			return nil, "", errString("令牌不存在")
 		}
 		if token.Status != "active" {

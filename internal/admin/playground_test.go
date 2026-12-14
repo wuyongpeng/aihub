@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -344,5 +346,72 @@ func TestTestUpstreamAcceptsFullEndpointURL(t *testing.T) {
 	got := wrap.Data
 	if rec.Code != 200 || !got.OK || got.BaseURL != up.URL || got.PathPrefix != "/api/v3" {
 		t.Fatalf("%d %+v", rec.Code, got)
+	}
+}
+
+// 游乐场只能用自己账号的令牌，管理员也不能代用别人的令牌。
+func TestPlaygroundRejectsOtherUsersToken(t *testing.T) {
+	ctx := context.Background()
+	box, err := cryptox.New("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg, err := store.NewPG(ctx, "postgres://aigw:aigw@127.0.0.1:5432/aigw?sslmode=disable", box)
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(pg.Close)
+	if err := pg.Ping(ctx); err != nil {
+		t.Skip(err)
+	}
+	if err := pg.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stamp := strconv.FormatInt(time.Now().UnixNano(), 10)
+	userName := "zz-play-owner-" + stamp
+	hash, err := bcrypt.GenerateFromPassword([]byte("play-pass"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.AccountID(ctx, "admin"); errors.Is(err, store.ErrNotFound) {
+		if _, err := pg.RegisterUser(ctx, "admin", string(hash)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pg.RegisterUser(ctx, userName, string(hash)); err != nil {
+		t.Fatal(err)
+	}
+	userID, err := pg.AccountID(ctx, userName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "play-owner-" + stamp
+	gw := gateway.New(pg, nil, nil, nil, nil, nil, time.Hour, 0, 1<<20, false)
+	api := New(pg, secret, "http://127.0.0.1:8080", "0.2.0", func(context.Context) error { return nil }, gw)
+	r := chi.NewRouter()
+	api.Routes(r)
+	ts := httptest.NewServer(r)
+	t.Cleanup(ts.Close)
+	adminCookie := sign(secret, 1, "admin", "admin", time.Now().Add(time.Hour))
+	userCookie := sign(secret, userID, userName, "user", time.Now().Add(time.Hour))
+
+	token := call(t, ts, userCookie, http.MethodPost, "/tokens", map[string]any{"name": "owner-token"})
+	tokenID := int64(token["id"].(float64))
+	t.Cleanup(func() {
+		_, _ = pg.Pool().Exec(context.Background(), "DELETE FROM tokens WHERE id=$1", tokenID)
+		_, _ = pg.Pool().Exec(context.Background(), "DELETE FROM admin_users WHERE username=$1", userName)
+	})
+
+	res := rawCall(t, ts, adminCookie, http.MethodPost, "/playground", map[string]any{
+		"token_id": tokenID, "protocol": "chat", "model": "eva-chat",
+		"body": map[string]any{"model": "eva-chat", "messages": []map[string]any{{"role": "user", "content": "hi"}}},
+	})
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode == 200 {
+		t.Fatalf("admin used another user's token: %d %s", res.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "令牌不存在") {
+		t.Fatalf("unexpected error: %s", body)
 	}
 }

@@ -12,30 +12,20 @@ function modelID(row) {
   return row.public_id || row.alias;
 }
 
-function buildBody(protocol, model, stream, system, prompt) {
-  const messages = [];
-  if (system.trim()) messages.push({ role: "system", content: system.trim() });
-  messages.push({ role: "user", content: prompt });
+function buildBody(protocol, model, stream, prompt) {
   if (protocol === "responses") {
     const body = { input: prompt, stream };
     if (model) body.model = model;
-    if (system.trim()) body.instructions = system.trim();
     return body;
   }
   if (protocol === "messages") {
     const body = { max_tokens: 1024, messages: [{ role: "user", content: prompt }], stream };
     if (model) body.model = model;
-    if (system.trim()) body.system = system.trim();
     return body;
   }
-  const body = { messages, stream };
+  const body = { messages: [{ role: "user", content: prompt }], stream };
   if (model) body.model = model;
   return body;
-}
-
-function show(value, suffix = "") {
-  if (value === null || value === undefined || value === "") return "—";
-  return `${value}${suffix}`;
 }
 
 export default function Playground() {
@@ -45,7 +35,6 @@ export default function Playground() {
   const [model, setModel] = useState();
   const [tokenID, setTokenID] = useState();
   const [stream, setStream] = useState(true);
-  const [system, setSystem] = useState("");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   // 打字机队列：上游一帧可能带一大段文字，先排队，再按均匀速度逐字显示。
@@ -73,10 +62,11 @@ export default function Playground() {
   const [live, setLive] = useState(null);
 
   useEffect(() => {
-    Promise.all([api("/models"), api("/tokens", { query: { page_size: 100, status: "active" } })])
-      .then(([m, t]) => {
+    Promise.all([api("/me"), api("/models"), api("/tokens", { query: { page_size: 100, status: "active" } })])
+      .then(([me, m, t]) => {
         setModels((m.items || []).filter((row) => row.status === "active"));
-        const items = t.items || [];
+        // 只列出当前账号自己的令牌，管理员也一样。
+        const items = (t.items || []).filter((row) => row.username === me.username);
         setTokens(items);
         if (items[0]) setTokenID(items[0].id);
       })
@@ -100,7 +90,7 @@ export default function Playground() {
       const body = {
         protocol,
         token_id: tokenID || 0,
-        body: buildBody(protocol, model, stream, system, prompt.trim()),
+        body: buildBody(protocol, model, stream, prompt.trim()),
       };
       if (stream) {
         queue.current = { text: "", reasoning: "" };
@@ -187,8 +177,6 @@ export default function Playground() {
             <Switch checked={stream} onChange={setStream} />
           </label>
           {!stream ? <p className="hint" style={{ margin: "0 0 8px" }}>流式已关闭，回答会在模型生成结束后一次性显示。</p> : null}
-          <label>系统提示</label>
-          <Input.TextArea rows={3} value={system} onChange={(e) => setSystem(e.target.value)} placeholder="可选" />
           <label>用户内容</label>
           <Input.TextArea rows={8} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="发给网关的内容" />
           <Button type="primary" loading={busy} onClick={send}>发送到网关</Button>
