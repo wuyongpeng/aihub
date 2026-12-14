@@ -370,6 +370,15 @@ body { overflow-x: auto; }
 .wf-axis-track { position: relative; height: 18px; }
 .wf-tick { position: absolute; transform: translateX(-50%); font-size: 12px; color: #66706c; }
 .wf-tick:first-child { transform: none; }
+.wf-list { margin-top: 12px; border-top: 1px solid #e4eae7; }
+.wf-list-head, .wf-list-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px 70px 90px; gap: 10px; padding: 6px 8px; font-size: 13px; align-items: center; }
+.wf-list-head { color: #7b8581; font-size: 12px; padding-top: 8px; }
+.wf-list-row { cursor: pointer; border-radius: 6px; }
+.wf-list-row:hover { background: #eef5f3; }
+.wf-list-hl { background: #e3f3ee; }
+.wf-list-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wf-pass { color: #1f6f64; }
+.wf-list-start { color: #66706c; font-size: 12px; }
 .wf-detail { margin-top: 10px; padding: 10px 14px; background: #f7f8f7; border-radius: 8px; font-size: 13px; line-height: 1.7; }
 .wf-detail span { margin-left: 10px; color: #66706c; }
 .wf-detail p { margin: 6px 0 0; }
