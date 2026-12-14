@@ -88,6 +88,12 @@ func (s *Server) Routes(r chi.Router) {
 	r.Post("/v1/chat/completions", s.handleChat)
 	r.Post("/v1/responses", s.handleResponses)
 	r.Post("/v1/messages", s.handleMessages)
+	r.Post("/v1/embeddings", s.handleEmbeddings)
+	r.Post("/v1/decisions", s.handleDecisions)
+	r.Post("/v1/systemone", s.handleDecisions)
+	r.Post("/v1/audio/speech", s.handleAudioSpeech)
+	r.Post("/v1/audio/transcriptions", s.handleAudioTranscriptions)
+	r.Get("/v1/passthrough/aigc/websocket", s.handleVoiceWS)
 	r.Get("/v1/models", s.listModels)
 }
 
@@ -147,6 +153,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 	var attempts []usage.Attempt
 	var gaps []int64
 	var upstreamError string
+	conversion := &usage.Conversion{ClientProtocol: protocol, UpstreamProtocol: protocol, Mode: "direct"}
 
 	rec := usage.Record{
 		RequestID: reqID,
@@ -187,6 +194,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 				RequestID: reqID, UserID: rec.UserID, TokenID: rec.TokenID, Status: rec.Status, ErrorCode: rec.ErrorCode,
 				Provider: rec.Provider, UpstreamModel: rec.UpstreamModel, Stages: stages.Stages(), CreatedAt: started,
 				Attempts: attempts, Latency: splitLatency(rec), Stream: streamRhythm(rec, gaps), UpstreamError: upstreamError,
+				Conversion: conversion,
 			}
 		}
 		if s.usage != nil {
@@ -360,9 +368,17 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			if errors.Is(err, ratelimit.ErrTPD) {
 				msg = "今日 Token 额度已用完，将于次日零点恢复"
 			}
+			var snap ratelimit.Snapshot
+			if got, e := s.limiter.Snapshot(r.Context(), principal.UserID); e == nil {
+				snap = got
+			}
+			setRateLimitHeaders(tw, limits, snap, code)
 			stages.Fail("limit", code)
 			s.fail(tw, &rec, protocol, code, msg, reqID)
 			return
+		}
+		if got, e := s.limiter.Snapshot(r.Context(), principal.UserID); e == nil {
+			setRateLimitHeaders(tw, limits, got, "")
 		}
 	}
 	stages.Pass("limit")
@@ -449,6 +465,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 	}
 	gaps = out.ChunkGapsMs
 	fillRecord(&rec, out, priceAfter(r.Context(), s, ordered, out, price))
+	updateConversion(conversion, protocol, out)
 	rec.RequestedModel = modelName
 	if hit := hitRoute(ordered, out); hit != nil {
 		rec.PublicID = hit.PublicID
@@ -742,6 +759,22 @@ func hitRoute(routes []store.Route, out proxy.Output) *store.Route {
 		return &routes[0]
 	}
 	return nil
+}
+
+
+func updateConversion(conversion *usage.Conversion, protocol string, out proxy.Output) {
+	if conversion == nil {
+		return
+	}
+	conversion.ClientProtocol = protocol
+	conversion.UpstreamProtocol = protocol
+	conversion.Mode = "direct"
+	conversion.Detail = out.Mode
+	if out.Mode == "responses_to_chat" {
+		conversion.Mode = "convert"
+		conversion.UpstreamProtocol = "chat"
+		conversion.Detail = "responses_to_chat"
+	}
 }
 
 func contains(ss []string, v string) bool {

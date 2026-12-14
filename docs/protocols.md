@@ -36,3 +36,21 @@ SSE 转发仍然按事件原样写出。观察器只读副本。Chat 在客户�
 - 历史行的费用不回写。
 
 目录缓存大约 5 秒。保存价格后，新请求最多约 5 秒才读到新版本。写穿失效留到后续。
+
+## 本轮新增接口
+
+| 协议 | 路径 | 说明 |
+| --- | --- | --- |
+| embeddings | POST /v1/embeddings | OpenAI 兼容，同协议透传 |
+| decisions | POST /v1/decisions（别名 /v1/systemone） | 非流式原样转发 |
+| Eva 网关语音协议 | GET /v1/passthrough/aigc/websocket?type=...&model_id=... | WebSocket；上游也是网关语音协议时直通，为豆包官方时转换 |
+| OpenAI TTS | POST /v1/audio/speech | HTTP -> 上游实时 TTS WebSocket -> HTTP 音频 |
+| OpenAI ASR | POST /v1/audio/transcriptions | HTTP 上传音频 -> 上游实时 ASR WebSocket -> JSON 文本 |
+
+## SSE 与分块传输
+
+流式内容是 SSE（text/event-stream）。HTTP 层的分块传输（Transfer-Encoding: chunked）由服务器自动完成。TokenFlux 不另做一条 Chunked 业务路径。
+
+## 协议转换展示
+
+控制台「网关能力」页列出客户端协议、上游协议、直通或转换，以及已实现 / 本轮新增 / 尚未实现。Trace 在发生转换时记录 conversion 字段。

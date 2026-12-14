@@ -90,6 +90,7 @@ type Output struct {
 	ErrorMessage       string
 	Retryable          bool
 	RetryCount         int
+	Mode               string
 	Provider           string
 	ProviderID         int64
 	UpstreamModel      string
@@ -252,6 +253,7 @@ func (p *Proxy) Serve(in Input) Output {
 		out := p.attempt(in, plan, stream)
 		out.RetryCount = tried - 1
 		out.Provider = plan.Route.ProviderName
+	out.Mode = plan.Mode
 		out.ProviderID = plan.Route.ProviderID
 		out.UpstreamModel = plan.Route.UpstreamModel
 		out.Stream = stream

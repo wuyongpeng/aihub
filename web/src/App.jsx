@@ -15,6 +15,7 @@ import Trace from "./pages/Trace";
 import Sessions from "./pages/Sessions";
 import Audit from "./pages/Audit";
 import Routing from "./pages/Routing";
+import Capabilities from "./pages/Capabilities";
 
 const { Sider, Content } = Layout;
 
@@ -23,6 +24,7 @@ const userRegularItems = [
   { key: "/", label: "概览" },
   { key: "/tokens", label: "令牌" },
   { key: "/catalog", label: "模型广场" },
+  { key: "/capabilities", label: "网关能力" },
   { key: "/routing", label: "路由策略" },
   { key: "/logs", label: "请求日志" },
   { key: "/sessions", label: "会话" },
@@ -31,6 +33,7 @@ const adminRegularItems = [
   { key: "/", label: "概览" },
   { key: "/tokens", label: "令牌" },
   { key: "/catalog", label: "模型广场" },
+  { key: "/capabilities", label: "网关能力" },
   { key: "/logs", label: "请求日志" },
   { key: "/sessions", label: "会话" },
 ];
@@ -137,6 +140,7 @@ export default function App() {
           <Route path="users" element={<Navigate to="/accounts" replace />} />
           <Route path="tokens" element={<Tokens />} />
           <Route path="catalog" element={<Catalog />} />
+          <Route path="capabilities" element={<Capabilities />} />
           <Route path="trace/:request_id" element={<Trace />} />
           <Route path="provider-health" element={<Navigate to="/catalog" replace />} />
           <Route path="models" element={<Models />} />

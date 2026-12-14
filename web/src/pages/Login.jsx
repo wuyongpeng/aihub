@@ -18,11 +18,7 @@ export default function Login() {
           <span>TokenFlux</span>
         </div>
         <h1 style={{ margin: "8px 0 4px" }}>{registering ? "注册" : "登录"}</h1>
-        <p className="hint">
-          {registering
-            ? "注册后即可创建自己的令牌。限流按账号计算。"
-            : "演示账号 admin / admin123，由 seed 创建。"}
-        </p>
+        {registering ? <p className="hint">注册后即可创建自己的令牌。限流按账号计算。</p> : null}
         {err ? <Alert type="error" showIcon message={err} style={{ margin: "12px 0" }} /> : null}
         <Form
           key={mode}

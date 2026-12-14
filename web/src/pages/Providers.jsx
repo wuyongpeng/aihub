@@ -87,6 +87,7 @@ export default function Providers() {
           { title: "地址", dataIndex: "base_url", ellipsis: true },
           { title: "上游密钥", dataIndex: "upstream_key_masked", width: 120 },
           { title: "状态", dataIndex: "status", width: 90, render: (v) => <StatusTag value={v} /> },
+          { title: "熔断", dataIndex: "circuit_state_text", width: 90, render: (v, row) => v || ({ closed: "正常", open: "熔断中", half_open: "试探中" }[row.circuit_state] || "正常") },
           {
             title: "操作",
             width: 360,

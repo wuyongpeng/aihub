@@ -281,6 +281,9 @@ func (a *API) getTrace(w http.ResponseWriter, r *http.Request) {
 	if row.Stream != nil {
 		out["stream"] = row.Stream
 	}
+	if row.Conversion != nil {
+		out["conversion"] = row.Conversion
+	}
 	if requestRole(r) == "admin" && row.UpstreamError != "" {
 		out["upstream_error_summary"] = redactUpstream(row.UpstreamError)
 	}

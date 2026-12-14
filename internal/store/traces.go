@@ -24,6 +24,7 @@ type TraceRow struct {
 	Attempts      []usage.Attempt
 	Latency       usage.LatencySplit
 	Stream        *usage.StreamRhythm
+	Conversion    *usage.Conversion
 	CreatedAt     time.Time
 }
 
@@ -34,7 +35,7 @@ func (s *PG) InsertTraces(ctx context.Context, rows []usage.Record) error {
 		}
 		raw, err := json.Marshal(map[string]any{
 			"stages": row.Trace.Stages, "attempts": row.Trace.Attempts, "latency": row.Trace.Latency,
-			"stream": row.Trace.Stream, "upstream_error": row.Trace.UpstreamError,
+			"stream": row.Trace.Stream, "upstream_error": row.Trace.UpstreamError, "conversion": row.Trace.Conversion,
 		})
 		if err != nil {
 			return err
@@ -84,6 +85,7 @@ func (s *PG) GetTrace(ctx context.Context, requestID string) (TraceRow, error) {
 		Latency       usage.LatencySplit  `json:"latency"`
 		Stream        *usage.StreamRhythm `json:"stream"`
 		UpstreamError string              `json:"upstream_error"`
+		Conversion    *usage.Conversion   `json:"conversion"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return TraceRow{}, err
@@ -93,5 +95,6 @@ func (s *PG) GetTrace(ctx context.Context, requestID string) (TraceRow, error) {
 	row.Latency = doc.Latency
 	row.Stream = doc.Stream
 	row.UpstreamError = doc.UpstreamError
+	row.Conversion = doc.Conversion
 	return row, nil
 }

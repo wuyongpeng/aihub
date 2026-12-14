@@ -68,6 +68,7 @@ func (a *API) Routes(r chi.Router) {
 		r.Get("/docs/*", a.docs)
 		r.Get("/me", a.me)
 		r.Get("/overview", a.overview)
+		r.Get("/capabilities", a.capabilities)
 		r.Get("/rate-limits", a.rateLimits)
 		r.Get("/traces/{request_id}", a.getTrace)
 		r.Get("/cost-trend", a.costTrend)
@@ -460,9 +461,25 @@ func (a *API) listProviders(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeData(w, 200, map[string]any{"items": items})
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		state := "closed"
+		if a.breaker != nil {
+			if got, err := a.breaker.State(r.Context(), item.ID); err == nil && got != "" {
+				state = got
+			}
+		}
+		out = append(out, map[string]any{
+			"id": item.ID, "name": item.Name, "slug": item.Slug, "protocol_family": item.ProtocolFamily,
+			"supports_responses": item.SupportsResponses, "base_url": item.BaseURL,
+			"upstream_key_masked": item.UpstreamKeyMasked, "supported_endpoints": item.SupportedEndpoints,
+			"timeout_first_byte_s": item.TimeoutFirstByteS, "timeout_idle_s": item.TimeoutIdleS,
+			"timeout_total_s": item.TimeoutTotalS, "status": item.Status, "model_count": item.ModelCount,
+			"circuit_state": state, "circuit_state_text": stateText(state),
+		})
+	}
+	writeData(w, 200, map[string]any{"items": out})
 }
-
 func (a *API) createProvider(w http.ResponseWriter, r *http.Request) {
 	in, ok := decodeProvider(w, r)
 	if !ok {

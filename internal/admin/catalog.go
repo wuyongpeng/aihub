@@ -158,7 +158,7 @@ func (a *API) catalogModels(w http.ResponseWriter, r *http.Request) {
 			}
 			priceRow := map[string]any{
 				"provider": provider.Name, "input_price": price.input, "output_price": price.output, "currency": price.currency,
-				"state_text": stateText(state), "requests": quality.Requests,
+				"circuit_state": state, "state_text": stateText(state), "requests": quality.Requests,
 			}
 			if quality.Requests > 0 {
 				priceRow["error_rate"] = float64(quality.Errors) / float64(quality.Requests)

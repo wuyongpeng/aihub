@@ -101,6 +101,16 @@ export default function Trace() {
             </div>
           ))}
         </div>
+        {data.conversion ? (
+          <div className="panel">
+            <h3>协议路径</h3>
+            <p>
+              客户端 {data.conversion.client_protocol || "—"} → 上游 {data.conversion.upstream_protocol || "—"}，
+              {data.conversion.mode === "convert" ? "转换" : "直通"}
+              {data.conversion.detail ? `（${data.conversion.detail}）` : ""}
+            </p>
+          </div>
+        ) : null}
         {(data.attempts || []).length ? (
           <div className="panel">
             <h3>上游尝试</h3>

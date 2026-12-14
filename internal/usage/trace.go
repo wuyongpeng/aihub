@@ -52,6 +52,7 @@ type TraceDoc struct {
 	Attempts      []Attempt
 	Latency       LatencySplit
 	Stream        *StreamRhythm
+	Conversion    *Conversion
 	CreatedAt     time.Time
 }
 

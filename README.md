@@ -1,4 +1,6 @@
-# AI 网关
+# TokenFlux（AI 网关）
+
+产品品牌 TokenFlux，仓库名 aihub。
 
 一个单进程的轻量 AI 网关。登录账号用自己的令牌调用三种主流 LLM 协议，网关负责认证、限流、熔断、流式转发和用量记账。管理后台和网关在同一个二进制里。
 
@@ -44,7 +46,13 @@ flowchart LR
 辅助接口：
 
 - `GET /v1/models`：需要账号令牌，返回当前可用的模型别名。
+- `POST /v1/embeddings`：OpenAI 兼容 embeddings，同协议透传。
+- `POST /v1/decisions` / `POST /v1/systemone`：决策接口，非流式原样转发。
+- `GET /v1/passthrough/aigc/websocket`：Eva 网关语音协议（ASR/TTS）。上游为豆包官方协议时做帧转换。
+- `POST /v1/audio/speech`、`POST /v1/audio/transcriptions`：OpenAI 兼容语音 HTTP，内部转实时 WebSocket.
 - `GET /healthz`：数据库不通返回 503。数据库通、Redis 不通返回 200，`status=degraded`。网关不因为 Redis 故障停服。
+
+流式内容是 SSE。HTTP 分块传输由服务器完成，不另做 Chunked 业务路径。限流响应带 Retry-After 与 X-RateLimit-*（只填写账号实际配置的维度）。
 
 调用方可以带这些头：
 
