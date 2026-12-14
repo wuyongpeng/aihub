@@ -105,6 +105,7 @@ func (a *API) Routes(r chi.Router) {
 		r.Get("/usage-records", a.listUsage)
 		r.Get("/usage-records/{id}", a.getUsage)
 		r.Post("/playground", a.playground)
+		r.Post("/playground/stream", a.playgroundStream)
 		r.Get("/routing-policies", a.listRouting)
 		r.Get("/routing-policies/global", a.getGlobalRouting)
 		r.Put("/routing-policies/global", a.putGlobalRouting)

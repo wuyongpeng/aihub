@@ -3,11 +3,14 @@ package admin
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"aihub/internal/auth"
+	"aihub/internal/sse"
 	"aihub/internal/store"
 	"aihub/internal/usage"
 )
@@ -45,43 +48,17 @@ func (a *API) playground(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "gateway is not available")
 		return
 	}
-	var req struct {
-		Protocol string          `json:"protocol"`
-		TokenID  int64           `json:"token_id"`
-		Body     json.RawMessage `json:"body"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid json")
+	protocol, tokenID, body, path, ok := parsePlayground(w, r)
+	if !ok {
 		return
 	}
-	protocol := req.Protocol
-	if protocol == "" {
-		protocol = "chat"
-	}
-	path := ""
-	switch protocol {
-	case "chat":
-		path = "/v1/chat/completions"
-	case "responses":
-		path = "/v1/responses"
-	case "messages":
-		path = "/v1/messages"
-	default:
-		writeErr(w, http.StatusBadRequest, "protocol must be chat, responses or messages")
-		return
-	}
-	if len(req.Body) == 0 || !json.Valid(req.Body) {
-		writeErr(w, http.StatusBadRequest, "body must be a JSON object")
-		return
-	}
-
-	principal, tokenName, err := a.playgroundPrincipal(r, req.TokenID)
+	principal, tokenName, err := a.playgroundPrincipal(r, tokenID)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	gwReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, path, bytes.NewReader(req.Body))
+	gwReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, path, bytes.NewReader(body))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -155,9 +132,237 @@ func (a *API) playgroundPrincipal(r *http.Request, tokenID int64) (*store.Princi
 	}, token.Name, nil
 }
 
+// parsePlayground 读取并校验控制台请求，返回协议、令牌、数据面请求体和数据面路径。
+func parsePlayground(w http.ResponseWriter, r *http.Request) (protocol string, tokenID int64, body []byte, path string, ok bool) {
+	var req struct {
+		Protocol string          `json:"protocol"`
+		TokenID  int64           `json:"token_id"`
+		Body     json.RawMessage `json:"body"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return "", 0, nil, "", false
+	}
+	protocol = req.Protocol
+	if protocol == "" {
+		protocol = "chat"
+	}
+	switch protocol {
+	case "chat":
+		path = "/v1/chat/completions"
+	case "responses":
+		path = "/v1/responses"
+	case "messages":
+		path = "/v1/messages"
+	default:
+		writeErr(w, http.StatusBadRequest, "protocol must be chat, responses or messages")
+		return "", 0, nil, "", false
+	}
+	if len(req.Body) == 0 || !json.Valid(req.Body) {
+		writeErr(w, http.StatusBadRequest, "body must be a JSON object")
+		return "", 0, nil, "", false
+	}
+	return protocol, req.TokenID, req.Body, path, true
+}
+
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+// playgroundStreamWriter 把数据面响应包装成控制台可逐段读取的 SSE。
+// 数据面是流式时，每个正文增量变成一个 delta 事件，附带到达时刻和与上一段的间隔；
+// 数据面返回 JSON（非流式或错误）时先攒起来，结束时放进 done 事件。
+type playgroundStreamWriter struct {
+	http.ResponseWriter
+	protocol   string
+	parser     *sse.Parser
+	started    time.Time
+	last       time.Time
+	streaming  bool
+	decided    bool
+	buf        bytes.Buffer
+	raw        bytes.Buffer
+	text       strings.Builder
+	deltas     int
+	keepalives int
+	firstMs    int64
+	maxGapMs   int64
+}
+
+func newPlaygroundStreamWriter(w http.ResponseWriter, protocol string) *playgroundStreamWriter {
+	return &playgroundStreamWriter{ResponseWriter: w, protocol: protocol, parser: &sse.Parser{}, started: time.Now()}
+}
+
+func (s *playgroundStreamWriter) Header() http.Header { return s.ResponseWriter.Header() }
+
+func (s *playgroundStreamWriter) WriteHeader(code int) {
+	if s.decided {
+		return
+	}
+	s.decided = true
+	s.streaming = strings.HasPrefix(s.Header().Get("Content-Type"), "text/event-stream")
+}
+
+func (s *playgroundStreamWriter) Write(b []byte) (int, error) {
+	if !s.decided {
+		s.WriteHeader(http.StatusOK)
+	}
+	if !s.streaming {
+		s.buf.Write(b)
+		return len(b), nil
+	}
+	for _, ev := range s.parser.Feed(b) {
+		s.raw.Write(ev.Raw)
+		if ev.Comment {
+			s.keepalives++
+			s.emit("keepalive", map[string]any{"t": s.elapsed()})
+			continue
+		}
+		text := playgroundDelta(s.protocol, ev)
+		if text == "" {
+			continue
+		}
+		now := time.Now()
+		t := s.elapsed()
+		var gap int64
+		if !s.last.IsZero() {
+			gap = now.Sub(s.last).Milliseconds()
+			if gap > s.maxGapMs {
+				s.maxGapMs = gap
+			}
+		} else {
+			s.firstMs = t
+		}
+		s.last = now
+		s.deltas++
+		s.text.WriteString(text)
+		s.emit("delta", map[string]any{"t": t, "gap": gap, "text": text})
+	}
+	return len(b), nil
+}
+
+func (s *playgroundStreamWriter) Flush() {
+	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (s *playgroundStreamWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+func (s *playgroundStreamWriter) elapsed() int64 { return time.Since(s.started).Milliseconds() }
+
+func (s *playgroundStreamWriter) emit(event string, v any) {
+	payload, _ := json.Marshal(v)
+	_, _ = fmt.Fprintf(s.ResponseWriter, "event: %s\ndata: %s\n\n", event, payload)
+	s.Flush()
+}
+
+// finish 在数据面处理结束后发出 done 事件，带上和原接口相同的结果字段。
+func (s *playgroundStreamWriter) finish(base map[string]any) map[string]any {
+	raw := s.raw.String()
+	text := s.text.String()
+	if !s.streaming {
+		raw = s.buf.String()
+		text = playgroundText(s.protocol, raw)
+	}
+	if len(raw) > 256<<10 {
+		raw = raw[:256<<10] + "\n…（已截断）"
+	}
+	base["text"] = text
+	base["raw"] = raw
+	base["timing"] = map[string]any{
+		"deltas": s.deltas, "keepalives": s.keepalives, "first_ms": s.firstMs, "max_gap_ms": s.maxGapMs,
+	}
+	s.emit("done", base)
+	return base
+}
+
+// playgroundDelta 从一个 SSE 事件里取出正文增量。
+func playgroundDelta(protocol string, ev sse.Event) string {
+	if ev.Data == "" || ev.Data == "[DONE]" {
+		return ""
+	}
+	var payload map[string]any
+	if json.Unmarshal([]byte(ev.Data), &payload) != nil {
+		return ""
+	}
+	switch protocol {
+	case "responses":
+		if payload["type"] == "response.output_text.delta" {
+			if s, ok := payload["delta"].(string); ok {
+				return s
+			}
+		}
+	case "messages":
+		delta, _ := payload["delta"].(map[string]any)
+		if delta["type"] == "text_delta" {
+			if s, ok := delta["text"].(string); ok {
+				return s
+			}
+		}
+	default:
+		choices, _ := payload["choices"].([]any)
+		for _, c := range choices {
+			choice, _ := c.(map[string]any)
+			delta, _ := choice["delta"].(map[string]any)
+			if s, ok := delta["content"].(string); ok && s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// playgroundStream 和 playground 走同一条数据面路径，但把流式响应实时转发给控制台。
+// 事件：meta（请求 ID）、delta（一段正文，t 为距开始的毫秒数，gap 为与上一段的间隔）、
+// keepalive（网关发的 SSE 注释）、done（完整结果，字段与 /playground 一致，另带 timing）。
+func (a *API) playgroundStream(w http.ResponseWriter, r *http.Request) {
+	if a.gateway == nil {
+		writeErr(w, http.StatusServiceUnavailable, "gateway is not available")
+		return
+	}
+	protocol, tokenID, body, path, ok := parsePlayground(w, r)
+	if !ok {
+		return
+	}
+	principal, tokenName, err := a.playgroundPrincipal(r, tokenID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	reqID := auth.RequestID(r)
+	gwReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, path, bytes.NewReader(body))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	gwReq.Header.Set("Content-Type", "application/json")
+	gwReq.Header.Set("X-Request-Id", reqID)
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.Header().Set("X-Request-Id", reqID)
+	w.WriteHeader(http.StatusOK)
+
+	sw := newPlaygroundStreamWriter(w, protocol)
+	sw.emit("meta", map[string]any{"request_id": reqID, "protocol": protocol})
+	var rec usage.Record
+	a.gateway.HandleConsole(sw, gwReq, protocol, principal, &rec)
+	status := rec.HTTPStatus
+	if status == 0 {
+		status = http.StatusOK
+	}
+	sw.finish(map[string]any{
+		"http_status": status,
+		"request_id":  rec.RequestID,
+		"protocol":    protocol,
+		"token_id":    principal.TokenID,
+		"token_name":  tokenName,
+		"stream":      rec.IsStream,
+		"debug":       playgroundDebug(rec),
+	})
+}
 
 func playgroundDebug(rec usage.Record) map[string]any {
 	return map[string]any{

@@ -85,7 +85,7 @@ func (s *Server) handlePassthrough(w http.ResponseWriter, r *http.Request, proto
 	tokenID := principal.TokenID
 	rec.TokenID = &tokenID
 
-	body, err := readBody(tw, r, s.maxBody)
+	body, err := readBody(tw, r, s.maxBody, s.bodyTimeout)
 	if err != nil {
 		stages.Fail("receive", apierr.InvalidRequest)
 		s.fail(tw, &rec, "chat", apierr.InvalidRequest, "invalid request body", reqID)

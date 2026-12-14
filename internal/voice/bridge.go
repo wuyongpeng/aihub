@@ -175,12 +175,15 @@ func asInt(v any) (int, bool) {
 
 // TTS session event numbers used by Doubao bidirectional TTS.
 const (
-	TTSEventStartConnection = 1
+	TTSEventStartConnection  = 1
 	TTSEventFinishConnection = 2
-	TTSEventStartSession    = 100
-	TTSEventFinishSession   = 102
-	TTSEventTaskRequest     = 200
-	TTSEventTTSResponse     = 352
-	TTSEventSessionFinished = 152
-	TTSEventTTSEnded        = 153
+	TTSEventStartSession     = 100
+	TTSEventFinishSession    = 102
+	TTSEventTaskRequest      = 200
+	TTSEventTTSResponse      = 352
+	TTSEventSessionFinished  = 152
+	TTSEventTTSEnded         = 153
+	// 服务端确认连接和会话已建立的事件，发出下一帧之前必须等到它们。
+	TTSEventConnectionAck  = 50
+	TTSEventSessionStarted = 150
 )

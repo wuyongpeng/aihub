@@ -58,7 +58,7 @@ func (s *Server) handleAudioSpeech(w http.ResponseWriter, r *http.Request) {
 	tid := principal.TokenID
 	rec.UserID, rec.TokenID = &uid, &tid
 
-	body, err := readBody(tw, r, s.maxBody)
+	body, err := readBody(tw, r, s.maxBody, s.bodyTimeout)
 	if err != nil {
 		s.fail(tw, &rec, "chat", apierr.InvalidRequest, "invalid request body", reqID)
 		return

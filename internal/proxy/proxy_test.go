@@ -506,3 +506,39 @@ func chatInput(t *testing.T, base string, w http.ResponseWriter, body string) In
 		Keepalive: time.Hour,
 	}
 }
+
+func TestStreamRejectsNonSSEBodyAndFailsOver(t *testing.T) {
+	sse := "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n"
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte("{\"error\":{\"message\":\"boom\"}}"))
+	}))
+	t.Cleanup(bad.Close)
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(sse))
+	}))
+	t.Cleanup(good.Close)
+
+	rec := httptest.NewRecorder()
+	in := chatInput(t, bad.URL, rec, `{"model":"alias","stream":true}`)
+	in.Routes = append(in.Routes, in.Routes[0])
+	in.Routes[1].BaseURL = good.URL
+	in.Routes[1].ProviderID = 2
+	in.Routes[1].ProviderName = "backup"
+	out := New(nil, nil, time.Hour).Serve(in)
+	if out.ErrorCode != "" || out.Provider != "backup" || out.RetryCount != 1 || rec.Body.String() != sse {
+		t.Fatalf("failover: %+v body %q", out, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	out = New(nil, nil, time.Hour).Serve(chatInput(t, bad.URL, rec, `{"model":"alias","stream":true}`))
+	if out.ErrorCode != "upstream_error" || rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "upstream_error") {
+		t.Fatalf("single route: %+v code %d body %s", out, rec.Code, rec.Body.String())
+	}
+	if strings.HasPrefix(rec.Body.String(), "data:") || strings.HasPrefix(rec.Body.String(), "{\"error\":{\"message\":\"boom\"}}") {
+		t.Fatalf("json error body leaked as a stream: %q", rec.Body.String())
+	}
+}
+

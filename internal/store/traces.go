@@ -51,6 +51,9 @@ func (s *PG) InsertTraces(ctx context.Context, rows []usage.Record) error {
 			  user_id=EXCLUDED.user_id, token_id=EXCLUDED.token_id, status=EXCLUDED.status,
 			  error_code=EXCLUDED.error_code, provider=EXCLUDED.provider, upstream_model=EXCLUDED.upstream_model,
 			  stages=EXCLUDED.stages, created_at=EXCLUDED.created_at
+			-- request_id 由客户端提供。只允许没有账号的记录被认领，或同一账号覆盖自己的记录，
+			-- 否则任何知道 request_id 的人都能改写别人的调用链。
+			WHERE request_traces.user_id IS NULL OR request_traces.user_id = EXCLUDED.user_id
 		`, row.Trace.RequestID, row.Trace.UserID, row.Trace.TokenID, row.Trace.Status, row.Trace.ErrorCode, row.Trace.Provider, row.Trace.UpstreamModel, raw, created)
 		if err != nil {
 			return err

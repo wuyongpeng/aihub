@@ -45,14 +45,14 @@ flowchart LR
 
 辅助接口：
 
-- `GET /v1/models`：需要账号令牌，返回当前可用的模型别名。
+- `GET /v1/models`：需要账号令牌，返回当前可用的模型别名。令牌设了白名单时只列出白名单内的模型。
 - `POST /v1/embeddings`：OpenAI 兼容 embeddings，同协议透传。
 - `POST /v1/decisions` / `POST /v1/systemone`：决策接口，非流式原样转发。
 - `GET /v1/passthrough/aigc/websocket`：Eva 网关语音协议（ASR/TTS）。上游为豆包官方协议时做帧转换。
 - `POST /v1/audio/speech`、`POST /v1/audio/transcriptions`：OpenAI 兼容语音 HTTP，内部转实时 WebSocket.
 - `GET /healthz`：数据库不通返回 503。数据库通、Redis 不通返回 200，`status=degraded`。网关不因为 Redis 故障停服。
 
-流式内容是 SSE。HTTP 分块传输由服务器完成，不另做 Chunked 业务路径。限流响应带 Retry-After 与 X-RateLimit-*（只填写账号实际配置的维度）。
+流式内容是 SSE。HTTP 分块传输由服务器完成，不另做 Chunked 业务路径。流式请求如果上游返回的不是 SSE 正文（例如 200 加 JSON 错误体），网关按 `upstream_error` 处理，写出首字节之前仍可切换上游。限流响应带 Retry-After 与 X-RateLimit-*（只填写账号实际配置的维度）。
 
 调用方可以带这些头：
 
@@ -121,7 +121,8 @@ TPM 在请求前按正文长度估算预占（rune 数 / 4，至少 1）。请�
 - 停用的账号和吊销的令牌都表现为 `invalid_api_key`。
 - 终端用户或会话写入失败只记日志，调用继续。
 - `base_url` 可以带或不带 `/v1`，拼接时去掉重复的 `/v1`。
-- `http.Server` 的 `WriteTimeout` 保持 0，长流式连接由三种业务超时控制。`ReadHeaderTimeout` 是 10 秒。
+- `http.Server` 的 `WriteTimeout` 保持 0，长流式连接由三种业务超时控制。`ReadHeaderTimeout` 是 10 秒。请求正文的读取时限是 `server.body_read_timeout`，默认 30 秒，慢速发送正文的连接会被断开。
+- `request_traces` 以 `request_id` 为主键。客户端传来的 ID 只能覆盖同一账号的记录，或认领还没有账号的失败记录，不能改写别的账号的调用链。
 - 限流参数缓存是 `ratelimit.config_cache_ttl`（默认 5 秒）。模型路由和价格缓存是 `catalog_cache_ttl`（默认 5 秒）。
 - 用量队列满了就丢弃并计数、打告警。进程收到 SIGTERM 后停止接收新请求，等待存量请求到 `shutdown_timeout`，再把队列刷进数据库。
 - `store_content` 只保留配置项。本轮不存请求和响应正文。
@@ -171,6 +172,8 @@ go run ./cmd/gateway admin create-user -username admin -password 'your-password'
 - 普通用户 `user`，密码 `user123`
 - 两个账号的令牌打印在 seed 的标准输出里，并写入 `dev/demo.env`（已 gitignore）
 
+游乐场打开“流式”后走 `POST /admin/api/playground/stream`。它把数据面的 SSE 实时转成 `meta`、`delta`、`keepalive`、`done` 四种事件，页面边收边显示正文，并显示首段到达时间、包间隔和保活次数。
+
 `make seed` 会重置演示账号的令牌和调用记录，也会把 admin 的密码设回 `admin123`。
 
 演示模型：
@@ -191,7 +194,7 @@ Mock 上游可用这些头：`X-Mock-First-Delay`、`X-Mock-Chunk-Delay`（毫�
 make test
 ```
 
-覆盖：SSE 拆包与粘包、三种协议的 usage 和内容首 token、字节透传与 usage chunk 剥离、三种超时、首包前切换和首包后不切换、客户端断开取消上游、三种错误体、Redis 限流与并发释放、Redis 故障放行、熔断 open / half-open / closed、协议不兼容、费用计算、用量队列批量写入和丢弃。限流和熔断测试使用 miniredis。
+覆盖：SSE 拆包与粘包、三种协议的 usage 和内容首 token、字节透传与 usage chunk 剥离、上游返回非 SSE 正文时的处理和切换、三种超时、首包前切换和首包后不切换、客户端断开取消上游、三种错误体、Redis 限流与并发释放、Redis 故障放行、熔断 open / half-open / closed、协议不兼容、费用计算、用量队列批量写入和丢弃、令牌白名单对模型列表的过滤、请求正文读取超时、Trace 覆盖保护、游乐场流式事件、豆包 TTS 的就绪等待、`req_params.text` 任务帧和空音频报错。限流和熔断测试使用 miniredis。
 
 本机 `go test ./internal/...` 全部通过。代理测试约 4 秒，因为里面包含真实的超时等待。
 

@@ -302,6 +302,16 @@ paths:
       responses:
         "200": {description: 调试结果}
         "400": {description: 参数或令牌不可用, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /playground/stream:
+    post:
+      summary: 游乐场流式调试
+      description: |
+        和 /playground 相同的请求体。响应是 text/event-stream，事件有 meta（请求 ID）、
+        delta（一段正文，t 为距开始的毫秒数，gap 为与上一段的间隔）、keepalive（网关的 SSE 注释）、
+        done（与 /playground 相同的结果字段，另带 timing）。
+      responses:
+        "200": {description: SSE 事件流}
+        "400": {description: 参数或令牌不可用, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /usage-records:
     get:
       summary: 调用日志

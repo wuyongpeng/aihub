@@ -88,6 +88,7 @@ func main() {
 		return rdb.Ping(ctx).Err()
 	}), log, cfg.Proxy.KeepaliveInterval, cfg.CatalogCacheTTL, cfg.Server.MaxBodyBytes, cfg.Proxy.ForwardMockHeaders)
 	gw.SetLimitsCache(cfg.RateLimit.ConfigCacheTTL)
+	gw.SetBodyReadTimeout(cfg.Server.BodyReadTimeout)
 	admLimits := cfg.RateLimit
 	adm := admin.New(pg, cfg.Security.CookieSecret, cfg.Server.PublicBaseURL, version.Version, func(ctx context.Context) error {
 		return rdb.Ping(ctx).Err()

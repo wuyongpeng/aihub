@@ -42,6 +42,8 @@ type Server struct {
 	limitsTTL   time.Duration
 	forwardMock bool
 	traceOff    bool
+	// bodyTimeout 是读取请求正文的时限。
+	bodyTimeout time.Duration
 
 	mu     sync.Mutex
 	models map[string]modelCache
@@ -70,6 +72,14 @@ func New(st store.GatewayStore, limiter *ratelimit.Limiter, br *breaker.Breaker,
 		store: st, limiter: limiter, proxy: proxy.New(br, log, keepalive), usage: sink, redis: redis, log: log,
 		maxBody: maxBody, cacheTTL: cacheTTL, limitsTTL: cacheTTL, forwardMock: forwardMock,
 		models: map[string]modelCache{}, limits: map[int64]limitCache{},
+		bodyTimeout: 30 * time.Second,
+	}
+}
+
+// SetBodyReadTimeout 控制请求正文的读取时限，默认 30 秒。
+func (s *Server) SetBodyReadTimeout(d time.Duration) {
+	if d > 0 {
+		s.bodyTimeout = d
 	}
 }
 
@@ -242,7 +252,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 	tokenID := principal.TokenID
 	rec.TokenID = &tokenID
 
-	body, err := readBody(tw, r, s.maxBody)
+	body, err := readBody(tw, r, s.maxBody, s.bodyTimeout)
 	if err != nil {
 		stages.Fail("receive", apierr.InvalidRequest)
 		stages.Fail("auth", apierr.InvalidRequest)
@@ -608,6 +618,14 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, "chat", apierr.Internal, "internal error", reqID)
 		return
 	}
+	// 令牌设了白名单时，只列出它允许调用的模型。
+	visible := make([]store.PublicModel, 0, len(models))
+	for _, m := range models {
+		if principal.ModelAllowed(m.ID) {
+			visible = append(visible, m)
+		}
+	}
+	models = visible
 	type item struct {
 		ID      string `json:"id"`
 		Object  string `json:"object"`

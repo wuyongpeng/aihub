@@ -28,7 +28,9 @@ type Server struct {
 	PublicBaseURL     string        `yaml:"public_base_url"`
 	ShutdownTimeout   time.Duration `yaml:"shutdown_timeout"`
 	ReadHeaderTimeout time.Duration `yaml:"read_header_timeout"`
-	MaxBodyBytes      int64         `yaml:"max_body_bytes"`
+	// BodyReadTimeout 限制读取请求正文的时间，防止慢速客户端长期占用连接。
+	BodyReadTimeout time.Duration `yaml:"body_read_timeout"`
+	MaxBodyBytes    int64         `yaml:"max_body_bytes"`
 }
 
 type Database struct {
@@ -89,6 +91,7 @@ func Default() Config {
 			Addr:              ":8080",
 			ShutdownTimeout:   30 * time.Second,
 			ReadHeaderTimeout: 10 * time.Second,
+			BodyReadTimeout:   30 * time.Second,
 			MaxBodyBytes:      8 << 20,
 		},
 		Database: Database{DSN: "postgres://aigw:aigw@127.0.0.1:5432/aigw?sslmode=disable"},
@@ -203,6 +206,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Security.CookieSecret == "" {
 		return fmt.Errorf("AIGW_COOKIE_SECRET is required")
+	}
+	if c.Server.BodyReadTimeout <= 0 {
+		return fmt.Errorf("server.body_read_timeout must be > 0")
 	}
 	if c.Usage.QueueSize < 1 {
 		return fmt.Errorf("usage.queue_size must be >= 1")

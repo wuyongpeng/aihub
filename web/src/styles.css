@@ -208,6 +208,8 @@ body { overflow-x: auto; }
 .play-form label { font-size: 13px; color: #5f6864; }
 .play-switch { display: flex; align-items: center; justify-content: space-between; }
 .play-output { white-space: pre-wrap; min-height: 140px; line-height: 1.6; }
+.play-output.streaming::after { content: "▍"; color: #1f6f64; animation: play-blink 1s steps(2) infinite; }
+@keyframes play-blink { to { opacity: 0; } }
 .play-check { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid #eef1f0; font-size: 13px; }
 .play-check .ok { color: #1f6f64; font-weight: 650; }
 .play-check .bad { color: #c43d3d; font-weight: 650; }

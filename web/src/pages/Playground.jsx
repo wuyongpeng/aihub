@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Input, Select, Switch, message } from "antd";
-import { api } from "../api";
+import { api, streamApi } from "../api";
 
 const protocols = [
   { value: "chat", label: "Chat Completions" },
@@ -50,6 +50,8 @@ export default function Playground() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [result, setResult] = useState(null);
+  // 流式请求的实时状态：边收边显示正文，并记录首段到达时间、包间隔和保活次数。
+  const [live, setLive] = useState(null);
 
   useEffect(() => {
     Promise.all([api("/models"), api("/tokens", { query: { page_size: 100, status: "active" } })])
@@ -74,16 +76,31 @@ export default function Playground() {
     }
     setBusy(true);
     setErr("");
+    setResult(null);
     try {
-      const data = await api("/playground", {
-        method: "POST",
-        body: {
-          protocol,
-          token_id: tokenID || 0,
-          body: buildBody(protocol, model, stream, system, prompt.trim()),
-        },
-      });
-      setResult(data);
+      const body = {
+        protocol,
+        token_id: tokenID || 0,
+        body: buildBody(protocol, model, stream, system, prompt.trim()),
+      };
+      if (stream) {
+        setLive({ text: "", deltas: 0, keepalives: 0, firstMs: null, lastGap: null, maxGap: 0 });
+        const data = await streamApi("/playground/stream", body, {
+          onDelta: (d) => setLive((prev) => ({
+            ...prev,
+            text: prev.text + d.text,
+            deltas: prev.deltas + 1,
+            firstMs: prev.firstMs ?? d.t,
+            lastGap: d.gap,
+            maxGap: Math.max(prev.maxGap, d.gap || 0),
+          })),
+          onKeepalive: () => setLive((prev) => ({ ...prev, keepalives: prev.keepalives + 1 })),
+        });
+        setResult(data);
+      } else {
+        setLive(null);
+        setResult(await api("/playground", { method: "POST", body }));
+      }
     } catch (e) {
       setErr(e.message);
     } finally {
@@ -143,8 +160,23 @@ export default function Playground() {
         <div>
           <div className="panel">
             <h3>模型输出</h3>
-            <div className="play-output">{result ? (result.text || "这次没有解析出文本，请看原始响应。") : "发送后，这里显示网关返回的文本。"}</div>
+            <div className={"play-output" + (busy && live ? " streaming" : "")}>
+              {live ? (live.text || (busy ? "等待首段…" : "这次没有解析出文本，请看原始响应。")) : (result ? (result.text || "这次没有解析出文本，请看原始响应。") : "发送后，这里显示网关返回的文本。")}
+            </div>
           </div>
+          {live ? (
+            <div className="panel">
+              <h3>流式过程</h3>
+              <dl className="play-meta">
+                <div><dt>首段到达</dt><dd>{show(live.firstMs, " ms")}</dd></div>
+                <div><dt>最近包间隔</dt><dd>{show(live.lastGap, " ms")}</dd></div>
+                <div><dt>最大包间隔</dt><dd>{show(live.maxGap, " ms")}</dd></div>
+                <div><dt>已收到</dt><dd>{live.deltas} 段</dd></div>
+                <div><dt>保活注释</dt><dd>{live.keepalives} 次</dd></div>
+                <div><dt>状态</dt><dd>{busy ? "接收中" : "已结束"}</dd></div>
+              </dl>
+            </div>
+          ) : null}
           <div className="panel">
             <h3>网关核对</h3>
             {result ? checks.map(([name, detail, ok]) => (

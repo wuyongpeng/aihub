@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"aihub/internal/auth"
 	"aihub/internal/cryptox"
 	"aihub/internal/gateway"
 	"aihub/internal/store"
+	"aihub/internal/usage"
 
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/crypto/bcrypt"
@@ -141,5 +143,133 @@ func TestPlaygroundForwardsAndFallsBack(t *testing.T) {
 	}
 	if primaryHits != 1 || backupHits != 1 {
 		t.Fatalf("hits primary %d backup %d", primaryHits, backupHits)
+	}
+}
+
+type streamEvent struct {
+	Event string
+	Data  map[string]any
+}
+
+func readStreamEvents(t *testing.T, body string) []streamEvent {
+	t.Helper()
+	var out []streamEvent
+	for _, frame := range strings.Split(body, "\n\n") {
+		if strings.TrimSpace(frame) == "" {
+			continue
+		}
+		ev := streamEvent{}
+		for _, line := range strings.Split(frame, "\n") {
+			switch {
+			case strings.HasPrefix(line, "event: "):
+				ev.Event = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "data: "):
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ev.Data); err != nil {
+					t.Fatalf("bad data line %q: %v", line, err)
+				}
+			}
+		}
+		out = append(out, ev)
+	}
+	return out
+}
+
+func TestPlaygroundStreamWriterStreamsDeltas(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sw := newPlaygroundStreamWriter(rec, "chat")
+	sw.Header().Set("Content-Type", "text/event-stream")
+	sw.WriteHeader(http.StatusOK)
+	_, _ = sw.Write([]byte("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n: keepalive\n\n"))
+	_, _ = sw.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"你\"}}]}\n\n"))
+	_, _ = sw.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"好\"}}]}\n\ndata: [DONE]\n\n"))
+	done := sw.finish(map[string]any{"http_status": 200})
+
+	events := readStreamEvents(t, rec.Body.String())
+	var kinds []string
+	for _, ev := range events {
+		kinds = append(kinds, ev.Event)
+	}
+	if strings.Join(kinds, ",") != "keepalive,delta,delta,done" {
+		t.Fatalf("events %v body %s", kinds, rec.Body.String())
+	}
+	if events[1].Data["text"] != "你" || events[2].Data["text"] != "好" {
+		t.Fatalf("deltas %+v", events)
+	}
+	if events[1].Data["t"].(float64) > events[2].Data["t"].(float64) {
+		t.Fatalf("timestamps must increase: %+v", events)
+	}
+	timing := done["timing"].(map[string]any)
+	if timing["deltas"] != 2 || timing["keepalives"] != 1 {
+		t.Fatalf("timing %+v", timing)
+	}
+	if done["text"] != "你好" || !strings.Contains(done["raw"].(string), "data: [DONE]") {
+		t.Fatalf("done text %q raw %q", done["text"], done["raw"])
+	}
+	if rec.Header().Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("content type %s", rec.Header().Get("Content-Type"))
+	}
+}
+
+func TestPlaygroundStreamWriterBuffersJSON(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sw := newPlaygroundStreamWriter(rec, "chat")
+	sw.Header().Set("Content-Type", "application/json")
+	sw.WriteHeader(http.StatusBadGateway)
+	_, _ = sw.Write([]byte("{\"error\":{\"message\":\"upstream boom\"}}"))
+	done := sw.finish(map[string]any{"http_status": 502})
+	events := readStreamEvents(t, rec.Body.String())
+	if len(events) != 1 || events[0].Event != "done" {
+		t.Fatalf("events %+v body %s", events, rec.Body.String())
+	}
+	if done["text"] != "" || !strings.Contains(done["raw"].(string), "upstream boom") {
+		t.Fatalf("done %+v", done)
+	}
+}
+
+func TestPlaygroundStreamFollowsGatewayStream(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		f := w.(http.Flusher)
+		_, _ = w.Write([]byte(": keepalive\n\n"))
+		f.Flush()
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"你\"}}]}\n\n"))
+		f.Flush()
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"好\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	t.Cleanup(up.Close)
+
+	mem := store.NewMem()
+	mem.PutAccount(store.Account{ID: 1, Username: "user", Status: "active"}, auth.HashKey("sk-play"))
+	mem.PutModel(store.ResolvedModel{
+		ID: 1, Alias: "eva-chat", Protocols: []string{"chat"},
+		Routes: []store.Route{{
+			ProviderID: 1, ProviderName: "mock", ProtocolFamily: "openai",
+			BaseURL: up.URL, UpstreamKey: "k", UpstreamModel: "gpt",
+			FirstByte: time.Second, Idle: time.Second, Total: 3 * time.Second,
+		}},
+	}, nil)
+	gw := gateway.New(mem, nil, nil, nil, nil, nil, time.Hour, 0, 1<<20, false)
+
+	rec := httptest.NewRecorder()
+	sw := newPlaygroundStreamWriter(rec, "chat")
+	gwReq, _ := http.NewRequest(http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"eva-chat","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	var urec usage.Record
+	gw.HandleConsole(sw, gwReq, "chat", &store.Principal{UserID: 1, TokenID: 1, ModelScopeMode: "all"}, &urec)
+	done := sw.finish(map[string]any{"http_status": urec.HTTPStatus})
+
+	events := readStreamEvents(t, rec.Body.String())
+	var kinds []string
+	for _, ev := range events {
+		kinds = append(kinds, ev.Event)
+	}
+	if strings.Join(kinds, ",") != "keepalive,delta,delta,done" {
+		t.Fatalf("events %v body %s", kinds, rec.Body.String())
+	}
+	if done["text"] != "你好" || urec.Status != "success" || done["http_status"] != 200 {
+		t.Fatalf("done text %q status %q http %v", done["text"], urec.Status, done["http_status"])
+	}
+	if timing := done["timing"].(map[string]any); timing["deltas"] != 2 || timing["keepalives"] != 1 {
+		t.Fatalf("timing %+v", timing)
 	}
 }

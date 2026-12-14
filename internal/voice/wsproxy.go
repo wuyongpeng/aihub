@@ -297,6 +297,10 @@ func bridgeTTS(client, upstream *websocket.Conn, out *Result, log *slog.Logger) 
 	done := make(chan struct{})
 	var closeOnce sync.Once
 	finish := func() { closeOnce.Do(func() { close(done) }) }
+	// 服务端确认连接（50）和会话开始（150）之后才能发下一帧，由读协程通知。
+	connReady := make(chan struct{})
+	sessionReady := make(chan struct{})
+	var connOnce, sessionOnce sync.Once
 
 	// Start connection event.
 	startConn := EncodeVolcTtsEvent(TTSEventStartConnection, "", []byte(`{}`))
@@ -328,6 +332,10 @@ func bridgeTTS(client, upstream *websocket.Conn, out *Result, log *slog.Logger) 
 				return
 			}
 			switch frame.Event {
+			case TTSEventConnectionAck:
+				connOnce.Do(func() { close(connReady) })
+			case TTSEventSessionStarted:
+				sessionOnce.Do(func() { close(sessionReady) })
 			case TTSEventTTSResponse:
 				if len(frame.Payload) > 0 {
 					out.BytesOut += int64(len(frame.Payload))
@@ -360,6 +368,12 @@ func bridgeTTS(client, upstream *websocket.Conn, out *Result, log *slog.Logger) 
 		}
 		out.BytesIn += int64(len(data))
 		if !started && IsGatewayTTSSession(data) {
+			if err := volcWaitReady(connReady, done); err != nil {
+				out.Error = err.Error()
+				finish()
+				wg.Wait()
+				return *out
+			}
 			var sess map[string]any
 			_ = json.Unmarshal(data, &sess)
 			payload, _ := json.Marshal(sess)
@@ -380,14 +394,31 @@ func bridgeTTS(client, upstream *websocket.Conn, out *Result, log *slog.Logger) 
 			wg.Wait()
 			return *out
 		}
-		// Plain text chunk.
-		req, _ := json.Marshal(map[string]any{"text": string(data)})
-		frame := EncodeVolcTtsEvent(TTSEventTaskRequest, sessionID, req)
+		// Plain text chunk. 文本必须放在 req_params.text，否则会话结束但没有音频。
+		if err := volcWaitReady(sessionReady, done); err != nil {
+			out.Error = err.Error()
+			finish()
+			wg.Wait()
+			return *out
+		}
+		frame := EncodeVolcTtsEvent(TTSEventTaskRequest, sessionID, volcTaskText(string(data)))
 		if err := upstream.WriteMessage(websocket.BinaryMessage, frame); err != nil {
 			out.Error = err.Error()
 			finish()
 			wg.Wait()
 			return *out
 		}
+	}
+}
+
+// volcWaitReady 等待上游就绪，上游断开或超时都返回错误。
+func volcWaitReady(ready, done <-chan struct{}) error {
+	select {
+	case <-ready:
+		return nil
+	case <-done:
+		return fmt.Errorf("volc tts upstream closed before ready")
+	case <-time.After(volcReadyTimeout):
+		return fmt.Errorf("volc tts upstream not ready")
 	}
 }

@@ -3,6 +3,7 @@ package voice
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -53,11 +54,34 @@ func SynthesizeHTTP(ctx context.Context, in HTTPSynthInput) (audio []byte, mode 
 		return nil, mode, err
 	}
 	defer conn.Close()
+	// 请求取消时关闭连接，让阻塞中的 ReadMessage 立刻返回。
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-stopWatch:
+		}
+	}()
 
 	if mode == ModeDirect {
-		return synthesizeGateway(ctx, conn, in)
+		audio, mode, err = synthesizeGateway(ctx, conn, in)
+	} else {
+		audio, mode, err = synthesizeVolc(ctx, conn, in)
 	}
-	return synthesizeVolc(ctx, conn, in)
+	return ttsWithAudio(audio, mode, err)
+}
+
+// ttsWithAudio 把「会话正常结束但没有音频」算作失败，否则 /v1/audio/speech 会返回 200 和空正文。
+func ttsWithAudio(audio []byte, mode string, err error) ([]byte, string, error) {
+	if err != nil {
+		return nil, mode, err
+	}
+	if len(audio) == 0 {
+		return nil, mode, errors.New("tts session finished without audio")
+	}
+	return audio, mode, nil
 }
 
 func synthesizeGateway(ctx context.Context, conn *websocket.Conn, in HTTPSynthInput) ([]byte, string, error) {
@@ -121,10 +145,47 @@ func synthesizeGateway(ctx context.Context, conn *websocket.Conn, in HTTPSynthIn
 	}
 }
 
+// volcReadyTimeout 是等待服务端确认连接或会话的上限。
+const volcReadyTimeout = 10 * time.Second
+
+// volcTaskText 是任务帧的正文。官方协议要求文本放在 req_params.text，
+// 写成顶层 {"text": ...} 时会话会正常结束但不返回任何音频。
+func volcTaskText(text string) []byte {
+	b, _ := json.Marshal(map[string]any{"req_params": map[string]any{"text": text}})
+	return b
+}
+
+// waitVolcEvent 读到指定事件为止。连接确认（50）和会话开始（150）之前发后续帧会被服务端丢弃。
+func waitVolcEvent(conn *websocket.Conn, want int32) error {
+	_ = conn.SetReadDeadline(time.Now().Add(volcReadyTimeout))
+	for {
+		mt, data, err := conn.ReadMessage()
+		if err != nil {
+			return err
+		}
+		if mt != websocket.BinaryMessage {
+			continue
+		}
+		frame, err := DecodeVolcTtsFrame(data)
+		if err != nil {
+			continue
+		}
+		if frame.Type == VolcError {
+			return fmt.Errorf("volc tts error %d", frame.ErrorCode)
+		}
+		if frame.Event == want {
+			return nil
+		}
+	}
+}
+
 func synthesizeVolc(ctx context.Context, conn *websocket.Conn, in HTTPSynthInput) ([]byte, string, error) {
 	sessionID := uuid.NewString()
 	if err := conn.WriteMessage(websocket.BinaryMessage, EncodeVolcTtsEvent(TTSEventStartConnection, "", []byte(`{}`))); err != nil {
 		return nil, ModeConvert, err
+	}
+	if err := waitVolcEvent(conn, TTSEventConnectionAck); err != nil {
+		return nil, ModeConvert, fmt.Errorf("volc tts connection not ready: %w", err)
 	}
 	voiceName := in.Voice
 	if voiceName == "" {
@@ -134,20 +195,23 @@ func synthesizeVolc(ctx context.Context, conn *websocket.Conn, in HTTPSynthInput
 		"user":      map[string]any{"uid": "tokenflux"},
 		"namespace": "BidirectionalTTS",
 		"req_params": map[string]any{
-			"speaker": voiceName,
+			"speaker":      voiceName,
 			"audio_params": map[string]any{"format": "mp3", "sample_rate": 24000},
 		},
 	})
 	if err := conn.WriteMessage(websocket.BinaryMessage, EncodeVolcTtsEvent(TTSEventStartSession, sessionID, startPayload)); err != nil {
 		return nil, ModeConvert, err
 	}
-	req, _ := json.Marshal(map[string]any{"text": in.Text})
-	if err := conn.WriteMessage(websocket.BinaryMessage, EncodeVolcTtsEvent(TTSEventTaskRequest, sessionID, req)); err != nil {
+	if err := waitVolcEvent(conn, TTSEventSessionStarted); err != nil {
+		return nil, ModeConvert, fmt.Errorf("volc tts session not ready: %w", err)
+	}
+	if err := conn.WriteMessage(websocket.BinaryMessage, EncodeVolcTtsEvent(TTSEventTaskRequest, sessionID, volcTaskText(in.Text))); err != nil {
 		return nil, ModeConvert, err
 	}
 	if err := conn.WriteMessage(websocket.BinaryMessage, EncodeVolcTtsEvent(TTSEventFinishSession, sessionID, []byte(`{}`))); err != nil {
 		return nil, ModeConvert, err
 	}
+	_ = conn.SetReadDeadline(time.Time{})
 	var audio []byte
 	for {
 		select {

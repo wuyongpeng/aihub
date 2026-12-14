@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -111,6 +112,10 @@ func (p *Proxy) pipeStream(
 
 	obs := newObserver(in.Protocol, plan.Mode)
 	parser := &sse.Parser{}
+	// 客户端要的是流，但上游可能返回 200 加 JSON 错误体。先攒够能判断的头部字节再决定，
+	// 非 SSE 的正文不能按 text/event-stream 转给客户端，要当作上游错误处理，这样还能切换上游。
+	var head []byte
+	sseChecked := false
 	var (
 		gotFirst  bool
 		lastChunk time.Time
@@ -247,9 +252,24 @@ func (p *Proxy) pipeStream(
 				idleTimer.Reset(idleTimeout)
 			}
 			lastChunk = now
+			body := piece.b
+			if !sseChecked {
+				head = append(head, piece.b...)
+				switch sseHead(head) {
+				case sseHeadPending:
+					continue
+				case sseHeadOther:
+					out.ErrorCode = apierr.UpstreamError
+					out.Retryable = true
+					out.ErrorMessage = "upstream returned a non-SSE body: " + trimErr(string(head))
+					return *out
+				}
+				sseChecked = true
+				body = head
+			}
 
 			if plan.Mode == modeResponsesToChat {
-				events := parser.Feed(piece.b)
+				events := parser.Feed(body)
 				for _, ev := range events {
 					if err := p.emitConverted(in, ev, obs, writeRaw, out, now, upstreamStarted); err != nil {
 						out.ClientDisconnected = true
@@ -263,7 +283,7 @@ func (p *Proxy) pipeStream(
 			}
 
 			if strip {
-				events := parser.Feed(piece.b)
+				events := parser.Feed(body)
 				for _, ev := range events {
 					note(obs, ev, now, upstreamStarted, out)
 					if chat.IsInjectedUsageOnly(ev) {
@@ -280,14 +300,14 @@ func (p *Proxy) pipeStream(
 				continue
 			}
 
-			if err := writeRaw(piece.b); err != nil {
+			if err := writeRaw(body); err != nil {
 				out.ClientDisconnected = true
 				out.ErrorCode = apierr.ClientDisconnected
 				applyObserver(out, obs)
 				summarizeGaps(out, gaps)
 				return *out
 			}
-			for _, ev := range parser.Feed(piece.b) {
+			for _, ev := range parser.Feed(body) {
 				note(obs, ev, now, upstreamStarted, out)
 			}
 		}
@@ -648,4 +668,35 @@ func (p *Proxy) writeFull(in Input, plan Plan, resp *http.Response, out *Output,
 	out.HTTPStatus = http.StatusOK
 	summarizeGaps(out, gaps)
 	return *out
+}
+
+type sseHeadKind int
+
+const (
+	sseHeadPending sseHeadKind = iota
+	sseHeadStream
+	sseHeadOther
+)
+
+var ssePrefixes = []string{"data:", "event:", "id:", "retry:", ":"}
+
+// sseHead 根据正文开头判断是不是 SSE。按 TCP 分片看不够，要等到能区分为止。
+func sseHead(b []byte) sseHeadKind {
+	b = bytes.TrimLeft(b, " \t\r\n")
+	if len(b) == 0 {
+		return sseHeadPending
+	}
+	matched := false
+	for _, prefix := range ssePrefixes {
+		if bytes.HasPrefix(b, []byte(prefix)) {
+			return sseHeadStream
+		}
+		if bytes.HasPrefix([]byte(prefix), b) {
+			matched = true
+		}
+	}
+	if matched {
+		return sseHeadPending
+	}
+	return sseHeadOther
 }

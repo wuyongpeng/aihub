@@ -197,3 +197,81 @@ func TestTracePermissionAndHiddenFields(t *testing.T) {
 		t.Fatalf("limits %#v", own)
 	}
 }
+
+func TestTraceOverwriteGuard(t *testing.T) {
+	ctx := context.Background()
+	box, err := cryptox.New("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg, err := store.NewPG(ctx, "postgres://aigw:aigw@127.0.0.1:5432/aigw?sslmode=disable", box)
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(pg.Close)
+	if err := pg.Ping(ctx); err != nil {
+		t.Skip(err)
+	}
+	if err := pg.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stamp := strconv.FormatInt(time.Now().UnixNano(), 10)
+	hash, err := bcrypt.GenerateFromPassword([]byte("guard-pass"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, name := range []string{"zz-guard-a-" + stamp, "zz-guard-b-" + stamp} {
+		if _, err := pg.RegisterUser(ctx, name, string(hash)); err != nil {
+			t.Fatal(err)
+		}
+		id, err := pg.AccountID(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	t.Cleanup(func() {
+		cctx := context.Background()
+		_, _ = pg.Pool().Exec(cctx, `DELETE FROM request_traces WHERE request_id LIKE $1`, "zz-guard-%"+stamp)
+		_, _ = pg.Pool().Exec(cctx, `DELETE FROM admin_users WHERE username LIKE $1`, "zz-guard-%"+stamp)
+	})
+	owner, other := ids[0], ids[1]
+	row := func(requestID string, userID *int64, provider string) usage.Record {
+		return usage.Record{RequestID: requestID, CreatedAt: time.Now(), Trace: &usage.TraceDoc{
+			RequestID: requestID, UserID: userID, Status: "success", Provider: provider, CreatedAt: time.Now(),
+		}}
+	}
+	write := func(r usage.Record) {
+		if err := pg.InsertTraces(ctx, []usage.Record{r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 别的账号、以及没有账号的请求，都不能覆盖已有账号的记录。
+	id := "zz-guard-owned-" + stamp
+	write(row(id, &owner, "owner"))
+	write(row(id, &other, "attacker"))
+	write(row(id, nil, "anonymous"))
+	got, err := pg.GetTrace(ctx, id)
+	if err != nil || got.Provider != "owner" || got.UserID == nil || *got.UserID != owner {
+		t.Fatalf("owned trace overwritten: %+v err %v", got, err)
+	}
+
+	// 无账号的失败记录先占了 ID，本人之后的请求可以认领它。
+	id = "zz-guard-anon-" + stamp
+	write(row(id, nil, "anonymous"))
+	write(row(id, &owner, "owner"))
+	got, err = pg.GetTrace(ctx, id)
+	if err != nil || got.Provider != "owner" || got.UserID == nil || *got.UserID != owner {
+		t.Fatalf("anonymous trace could not be claimed: %+v err %v", got, err)
+	}
+
+	// 本人可以更新自己的记录。
+	write(row(id, &owner, "owner-again"))
+	got, err = pg.GetTrace(ctx, id)
+	if err != nil || got.Provider != "owner-again" {
+		t.Fatalf("owner update rejected: %+v err %v", got, err)
+	}
+}
+

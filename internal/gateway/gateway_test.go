@@ -3,7 +3,9 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -533,6 +535,66 @@ func post(t *testing.T, url, key, body string, hdr map[string]string) *http.Resp
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestModelsListHonorsTokenAllowlist(t *testing.T) {
+	mem := seed("http://127.0.0.1:1", 100, 2)
+	mem.PutModel(store.ResolvedModel{ID: 2, Alias: "eva-other", Protocols: []string{"chat"}}, nil)
+	mem.SetTokenPolicy(nil, "allowlist", []string{"eva-chat"})
+	ts := serveMem(t, mem)
+	res := get(t, ts.URL+"/v1/models")
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.Contains(string(body), "eva-chat") || strings.Contains(string(body), "eva-other") {
+		t.Fatalf("allowlist: %d %s", res.StatusCode, body)
+	}
+
+	mem.SetTokenPolicy(nil, "all", nil)
+	res = get(t, ts.URL+"/v1/models")
+	body, _ = io.ReadAll(res.Body)
+	res.Body.Close()
+	if !strings.Contains(string(body), "eva-other") {
+		t.Fatalf("all: %s", body)
+	}
+}
+
+func TestSlowRequestBodyIsCutOff(t *testing.T) {
+	mem := seed("http://127.0.0.1:1", 100, 2)
+	gw := New(mem, nil, nil, &sink{}, pinger{}, nil, time.Hour, 0, 1<<20, false)
+	gw.SetBodyReadTimeout(200 * time.Millisecond)
+	r := chi.NewRouter()
+	gw.Routes(r)
+	ts := httptest.NewServer(r)
+	t.Cleanup(ts.Close)
+
+	conn, err := net.Dial("tcp", strings.TrimPrefix(ts.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	// 只声明长度，不把正文发完。
+	_, _ = fmt.Fprintf(conn, "POST /v1/chat/completions HTTP/1.1\r\nHost: gateway\r\nContent-Type: application/json\r\nAuthorization: Bearer sk-test\r\nContent-Length: 80\r\n\r\n{\"model\":\"eva-chat\",")
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	buf := make([]byte, 1024)
+	n, err := conn.Read(buf)
+	if err != nil || !strings.Contains(string(buf[:n]), "400") {
+		t.Fatalf("no 400 after body timeout: n=%d err=%v body=%q", n, err, buf[:n])
+	}
+}
+
+
+func get(t *testing.T, url string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer sk-test")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
