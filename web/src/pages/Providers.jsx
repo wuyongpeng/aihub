@@ -260,7 +260,7 @@ export default function Providers() {
             } catch (e) { message.error(e.message); } finally { setSaving(false); }
           }}
         >
-          {!editing.id ? (
+          {!editing?.id ? (
             <Form.Item name="preset" label="厂商">
               <Select
                 placeholder="先选厂商，地址和接口前缀会自动填写"
