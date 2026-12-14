@@ -232,7 +232,7 @@ export default function Models() {
           <Form.Item label="对外 ID"><Input value={model?.public_id} disabled /></Form.Item>
           <Form.Item name="display_name" label="显示名"><Input /></Form.Item>
           <Form.Item name="client_protocols" label="客户端协议" rules={[{ required: true }]}>
-            <Select mode="multiple" options={["chat", "responses", "messages"].map((v) => ({ value: v, label: v }))} />
+            <Select mode="multiple" options={["chat", "responses", "messages", "embeddings", "rerank", "decisions"].map((v) => ({ value: v, label: v }))} />
           </Form.Item>
           <Form.Item name="status" label="状态">
             <Select options={[

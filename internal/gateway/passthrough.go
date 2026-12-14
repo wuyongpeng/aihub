@@ -25,7 +25,11 @@ func (s *Server) handleDecisions(w http.ResponseWriter, r *http.Request) {
 	s.handlePassthrough(w, r, "decisions", "/decisions")
 }
 
-// handlePassthrough 非流式同协议转发（embeddings / decisions）。
+func (s *Server) handleRerank(w http.ResponseWriter, r *http.Request) {
+	s.handlePassthrough(w, r, "rerank", "/rerank")
+}
+
+// handlePassthrough 非流式同协议转发（embeddings / decisions / rerank）。
 func (s *Server) handlePassthrough(w http.ResponseWriter, r *http.Request, protocol, upstreamPath string) {
 	started := time.Now()
 	reqID := auth.RequestID(r)
@@ -219,9 +223,7 @@ func (s *Server) handlePassthrough(w http.ResponseWriter, r *http.Request, proto
 	if res.StatusCode >= 200 && res.StatusCode < 300 {
 		rec.Status = "success"
 		rec.ErrorCode = ""
-		if protocol == "embeddings" {
-			fillEmbeddingUsage(&rec, respBody, price)
-		}
+		fillPassthroughUsage(&rec, respBody, price)
 	} else {
 		rec.Status = "error"
 		rec.ErrorCode = apierr.UpstreamError
@@ -252,22 +254,40 @@ func rewriteModel(body []byte, upstreamModel string) []byte {
 	return out
 }
 
-func fillEmbeddingUsage(rec *usage.Record, body []byte, price *store.Price) {
+// fillPassthroughUsage 从透传接口的响应里读取 token 用量。
+// 兼容三种写法：OpenAI 的 usage.prompt_tokens、Cohere / Jina 重排的 meta.tokens、只有 usage.total_tokens 的上游。
+func fillPassthroughUsage(rec *usage.Record, body []byte, price *store.Price) {
 	var resp struct {
 		Usage *struct {
 			PromptTokens int64 `json:"prompt_tokens"`
 			TotalTokens  int64 `json:"total_tokens"`
 		} `json:"usage"`
+		Meta *struct {
+			Tokens *struct {
+				InputTokens  int64 `json:"input_tokens"`
+				OutputTokens int64 `json:"output_tokens"`
+			} `json:"tokens"`
+		} `json:"meta"`
 	}
-	if json.Unmarshal(body, &resp) != nil || resp.Usage == nil {
+	if json.Unmarshal(body, &resp) != nil {
 		return
 	}
-	in := resp.Usage.PromptTokens
-	total := resp.Usage.TotalTokens
+	in, out := int64(0), int64(0)
+	switch {
+	case resp.Usage != nil && (resp.Usage.PromptTokens > 0 || resp.Usage.TotalTokens > 0):
+		in = resp.Usage.PromptTokens
+		if in == 0 {
+			in = resp.Usage.TotalTokens
+		}
+	case resp.Meta != nil && resp.Meta.Tokens != nil:
+		in, out = resp.Meta.Tokens.InputTokens, resp.Meta.Tokens.OutputTokens
+	default:
+		return
+	}
+	total := in + out
 	rec.InputTokens = &in
+	rec.OutputTokens = &out
 	rec.TotalTokens = &total
-	zero := int64(0)
-	rec.OutputTokens = &zero
 	if price != nil {
 		rec.InputPrice = &price.Input
 		rec.OutputPrice = &price.Output

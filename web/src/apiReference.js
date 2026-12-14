@@ -117,7 +117,8 @@ function chatSamples(base, model) {
 
 export const groups = [
   { title: "对话", items: ["chat", "responses", "messages"] },
-  { title: "向量", items: ["embeddings"] },
+  { title: "向量与重排", items: ["embeddings", "rerank"] },
+  { title: "决策", items: ["decisions"] },
   { title: "语音", items: ["speech", "transcriptions"] },
   { title: "平台", items: ["models"] },
 ];
@@ -288,6 +289,61 @@ data: {"type":"message_stop"}`,
       curl: [`curl ${base}/v1/embeddings \\ `, `  -H "Authorization: Bearer $TOKENFLUX_API_KEY" \\ `, `  -H "Content-Type: application/json" \\ `, "  -d '{", `    "model": "${model}",`, `    "input": "你好"`, "  }'"].join("\n"),
       python: ["from openai import OpenAI", "", `client = OpenAI(base_url="${base}/v1", api_key="<API Key>")`, "", "embedding = client.embeddings.create(", `    model="${model}",`, `    input="你好",`, ")", "print(len(embedding.data[0].embedding))"].join("\n"),
       node: [`const res = await fetch("${base}/v1/embeddings", {`, `  method: "POST",`, `  headers: { "Content-Type": "application/json", Authorization: "Bearer <API Key>" },`, "  body: JSON.stringify({", `    model: "${model}",`, `    input: "你好",`, "  }),", "});", "console.log((await res.json()).data[0].embedding.length);"].join("\n"),
+    }),
+  },
+  rerank: {
+    id: "rerank",
+    title: "重排文档",
+    nav: "Rerank",
+    summary: "对一组文档按和查询的相关度重新排序，与 Cohere Rerank 接口兼容，SiliconFlow、Jina、DashScope 等厂商的重排接口也是这个格式。网关原样转发，模型需要开放 rerank 协议。",
+    method: "POST",
+    path: "/v1/rerank",
+    auth: "bearer",
+    headers: commonHeaders,
+    body: [
+      { name: "model", type: "string", required: "是", desc: "重排模型的对外 ID。", example: `"bge/bge-reranker-v2-m3"` },
+      { name: "query", type: "string", required: "是", desc: "用来比较相关度的查询文本。", example: `"什么是流式输出"` },
+      { name: "documents", type: "array<string>", required: "是", desc: "待排序的文档，通常是召回阶段取回的候选。", example: `["文档一", "文档二"]` },
+      { name: "top_n", type: "integer", required: "否", desc: "只返回得分最高的前 n 个结果。", example: "3" },
+      { name: "return_documents", type: "boolean", required: "否", desc: "是否在结果里带原文，默认 false。", example: "false" },
+    ],
+    response: {
+      json: `{
+  "results": [
+    { "index": 1, "relevance_score": 0.98 },
+    { "index": 0, "relevance_score": 0.42 }
+  ],
+  "meta": { "tokens": { "input_tokens": 128, "output_tokens": 0 } }
+}`,
+      notes: [
+        "results 按 relevance_score 从高到低排列，index 是文档在请求里的下标。",
+        "响应结构以上游为准，网关不改写。部分厂商把 token 用量放在 usage 而不是 meta.tokens，两种写法都会计入用量记录。",
+      ],
+    },
+    samples: (base, model) => ({
+      curl: [`curl ${base}/v1/rerank \\\\ `, `  -H "Authorization: Bearer $TOKENFLUX_API_KEY" \\\\ `, `  -H "Content-Type: application/json" \\\\ `, "  -d '{", `    "model": "${model}",`, `    "query": "什么是流式输出",`, `    "documents": ["服务端按事件逐步推送", "今天天气晴"],`, `    "top_n": 3`, "  }'"].join("\n"),
+      python: ["import requests", "", `res = requests.post(`, `    "${base}/v1/rerank",`, `    headers={"Authorization": "Bearer <API Key>"},`, `    json={`, `        "model": "${model}",`, `        "query": "什么是流式输出",`, `        "documents": ["服务端按事件逐步推送", "今天天气晴"],`, "    },", ")", "print(res.json()['results'][0]['index'])"].join("\n"),
+      node: [`const res = await fetch("${base}/v1/rerank", {`, `  method: "POST",`, `  headers: { "Content-Type": "application/json", Authorization: "Bearer <API Key>" },`, "  body: JSON.stringify({", `    model: "${model}",`, `    query: "什么是流式输出",`, `    documents: ["服务端按事件逐步推送", "今天天气晴"],`, "  }),", "});", "console.log((await res.json()).results[0].index);"].join("\n"),
+    }),
+  },
+  decisions: {
+    id: "decisions",
+    title: "决策",
+    nav: "Decisions",
+    summary: "决策接口，别名 /v1/systemone。请求体必须包含 model，其余字段按决策上游的接口定义，网关原样转发，不解析也不改写业务字段。",
+    method: "POST",
+    path: "/v1/decisions",
+    auth: "either",
+    headers: commonHeaders,
+    body: [
+      { name: "model", type: "string", required: "是", desc: "决策模型的对外 ID。", example: `"eva/decision"` },
+      { name: "其他字段", type: "object", required: "按上游", desc: "决策上游定义的输入，例如待判断的选项和上下文。网关只替换 model，其余字段原样转发。", example: `{ ... }` },
+    ],
+    response: { json: `{ "error": "示例取决于上游" }`, notes: ["响应由决策上游返回，网关原样转发。上游返回非 2xx 时，对外是 502 upstream_error。"] },
+    samples: (base, model) => ({
+      curl: [`curl ${base}/v1/decisions \\\\ `, `  -H "Authorization: Bearer $TOKENFLUX_API_KEY" \\\\ `, `  -H "Content-Type: application/json" \\\\ `, "  -d '{", `    "model": "${model}",`, `    "...": "按决策上游的接口定义填写"`, "  }'"].join("\n"),
+      python: ["import requests", "", `res = requests.post(`, `    "${base}/v1/decisions",`, `    headers={"Authorization": "Bearer <API Key>"},`, `    json={"model": "${model}", ...},`, ")", "print(res.json())"].join("\n"),
+      node: [`const res = await fetch("${base}/v1/decisions", {`, `  method: "POST",`, `  headers: { "Content-Type": "application/json", Authorization: "Bearer <API Key>" },`, `  body: JSON.stringify({ model: "${model}", ... }),`, "});", "console.log(await res.json());"].join("\n"),
     }),
   },
   speech: {

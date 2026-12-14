@@ -831,6 +831,15 @@ func pageOf(r *http.Request) (int, int) {
 	return page, size
 }
 
+// knownEndpoint 是模型可以开放的客户端协议，也是供应商可以声明的原生接口。
+func knownEndpoint(name string) bool {
+	switch name {
+	case "chat", "responses", "messages", "embeddings", "decisions", "rerank":
+		return true
+	}
+	return false
+}
+
 func decodeProvider(w http.ResponseWriter, r *http.Request) (store.ProviderInput, bool) {
 	var req struct {
 		Name               string   `json:"name"`
@@ -863,7 +872,7 @@ func decodeProvider(w http.ResponseWriter, r *http.Request) (store.ProviderInput
 		}
 	}
 	for _, ep := range req.SupportedEndpoints {
-		if ep != "chat" && ep != "responses" && ep != "messages" {
+		if !knownEndpoint(ep) {
 			writeErr(w, 400, "unknown endpoint "+ep)
 			return store.ProviderInput{}, false
 		}
@@ -908,7 +917,7 @@ func decodeModel(w http.ResponseWriter, r *http.Request) (store.ModelInput, bool
 		return store.ModelInput{}, false
 	}
 	for _, p := range req.ClientProtocols {
-		if p != "chat" && p != "responses" && p != "messages" {
+		if !knownEndpoint(p) {
 			writeErr(w, 400, "unknown protocol "+p)
 			return store.ModelInput{}, false
 		}

@@ -100,6 +100,59 @@ paths:
       responses:
         "200": {description: JSON 或 text/event-stream}
         "401": {description: InvalidAPIKey}
+  /v1/embeddings:
+    post:
+      summary: OpenAI Embeddings
+      description: 与 OpenAI Embeddings 兼容，原样转发到上游。模型需要开放 embeddings 协议。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, input]
+              properties:
+                model: {type: string}
+                input: {}
+      responses:
+        "200": {description: 上游的向量响应}
+        "401": {description: InvalidAPIKey}
+  /v1/rerank:
+    post:
+      summary: Rerank
+      description: Cohere 兼容的重排接口，原样转发到上游。模型需要开放 rerank 协议。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, query, documents]
+              properties:
+                model: {type: string}
+                query: {type: string}
+                documents: {type: array, items: {type: string}}
+                top_n: {type: integer}
+                return_documents: {type: boolean}
+      responses:
+        "200": {description: results 按 relevance_score 降序，token 用量在 meta.tokens}
+        "401": {description: InvalidAPIKey}
+  /v1/decisions:
+    post:
+      summary: Decisions
+      description: 决策接口，别名 /v1/systemone。请求体必须包含 model，其余字段按决策上游的定义，原样转发。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model: {type: string}
+      responses:
+        "200": {description: 上游的决策结果}
+        "401": {description: InvalidAPIKey}
 security:
   - bearer: []
   - apiKeyHeader: []

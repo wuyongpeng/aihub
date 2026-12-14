@@ -10,7 +10,7 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 		"core_capabilities": []map[string]any{
 			{"id": "sse_proxy", "name": "SSE 流式代理", "summary": "上游 SSE 事件原样写出并立刻 Flush；分块传输由 HTTP 完成，不另做 Chunked 路径。", "trace_stages": []string{"stream", "first_byte"}},
 			{"id": "latency", "name": "首包延迟和包间延迟", "summary": "记录 gateway_ttft、upstream_ttft 与 chunk_gap 平均/最大，Trace 里可看耗时分解和流式节奏。", "trace_stages": []string{"first_byte", "stream"}},
-			{"id": "openai_compat", "name": "OpenAI 兼容协议", "summary": "支持 Chat Completions、Responses、Embeddings，以及 OpenAI 风格的语音 HTTP 接口。", "trace_stages": []string{"receive", "route"}},
+			{"id": "openai_compat", "name": "OpenAI 兼容协议", "summary": "支持 Chat Completions、Responses、Embeddings，OpenAI 风格的语音 HTTP 接口，以及 Cohere 兼容的 Rerank 和决策接口。", "trace_stages": []string{"receive", "route"}},
 			{"id": "usage_agg", "name": "流式 usage 聚合", "summary": "旁路解析流式事件里的 usage，合并缓存与推理字段后异步记账。", "trace_stages": []string{"stream", "finish"}},
 			{"id": "request_id", "name": "Request-Id 透传", "summary": "回写 X-Request-Id，并写入错误体、上游请求头、用量记录和 Trace。", "trace_stages": []string{"receive", "finish"}},
 			{"id": "error_std", "name": "错误码标准化", "summary": "内部错误码映射到 OpenAI / Anthropic 错误体与唯一 HTTP 状态。", "trace_stages": []string{"finish"}},
@@ -23,6 +23,7 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 			{"client": "OpenAI Responses", "upstream": "OpenAI Responses", "mode": "direct", "status": "implemented"},
 			{"client": "Anthropic Messages", "upstream": "Anthropic Messages", "mode": "direct", "status": "implemented"},
 			{"client": "OpenAI Embeddings", "upstream": "OpenAI Embeddings", "mode": "direct", "status": "round1"},
+			{"client": "Rerank（Cohere 兼容）", "upstream": "Rerank（Cohere 兼容）", "mode": "direct", "status": "round1", "note": "SiliconFlow、Jina、DashScope 等重排接口；格式不同的上游需要转换，尚未支持"},
 			{"client": "Decisions / systemone", "upstream": "决策上游同协议", "mode": "direct", "status": "round1"},
 			{"client": "Eva 网关语音协议 ASR/TTS", "upstream": "网关语音协议上游", "mode": "direct", "status": "round1"},
 			{"client": "Eva 网关语音协议 ASR", "upstream": "豆包官方 ASR 二进制", "mode": "convert", "status": "round1"},

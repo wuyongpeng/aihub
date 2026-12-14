@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Drawer, Input, Radio, Select, Table, Tag, message } from "antd";
 import { api } from "../api";
 
-const endpointLabel = { chat: "Chat", responses: "Responses", messages: "Messages" };
+const endpointLabel = { chat: "Chat", responses: "Responses", messages: "Messages", embeddings: "Embeddings", rerank: "Rerank", decisions: "Decisions" };
 const categories = [
   { value: "", label: "全部" },
   { value: "text", label: "文本" },

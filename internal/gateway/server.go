@@ -100,6 +100,7 @@ func (s *Server) Routes(r chi.Router) {
 	r.Post("/v1/messages", s.handleMessages)
 	r.Post("/v1/embeddings", s.handleEmbeddings)
 	r.Post("/v1/decisions", s.handleDecisions)
+	r.Post("/v1/rerank", s.handleRerank)
 	r.Post("/v1/systemone", s.handleDecisions)
 	r.Post("/v1/audio/speech", s.handleAudioSpeech)
 	r.Post("/v1/audio/transcriptions", s.handleAudioTranscriptions)

@@ -42,6 +42,7 @@ SSE 转发仍然按事件原样写出。观察器只读副本。Chat 在客户�
 | 协议 | 路径 | 说明 |
 | --- | --- | --- |
 | embeddings | POST /v1/embeddings | OpenAI 兼容，同协议透传 |
+| rerank | POST /v1/rerank | Cohere 兼容的重排接口，同协议透传 |
 | decisions | POST /v1/decisions（别名 /v1/systemone） | 非流式原样转发 |
 | Eva 网关语音协议 | GET /v1/passthrough/aigc/websocket?type=...&model_id=... | WebSocket；上游也是网关语音协议时直通，为豆包官方时转换 |
 | OpenAI TTS | POST /v1/audio/speech | HTTP -> 上游实时 TTS WebSocket -> HTTP 音频 |

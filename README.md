@@ -47,6 +47,7 @@ flowchart LR
 
 - `GET /v1/models`：需要账号令牌，返回当前可用的模型别名。令牌设了白名单时只列出白名单内的模型。
 - `POST /v1/embeddings`：OpenAI 兼容 embeddings，同协议透传。
+- `POST /v1/rerank`：重排接口，Cohere 兼容格式，非流式原样转发。
 - `POST /v1/decisions` / `POST /v1/systemone`：决策接口，非流式原样转发。
 - `GET /v1/passthrough/aigc/websocket`：Eva 网关语音协议（ASR/TTS）。上游为豆包官方协议时做帧转换。
 - `POST /v1/audio/speech`、`POST /v1/audio/transcriptions`：OpenAI 兼容语音 HTTP，内部转实时 WebSocket.
