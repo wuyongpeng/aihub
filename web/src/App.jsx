@@ -18,6 +18,7 @@ import Routing from "./pages/Routing";
 import Capabilities from "./pages/Capabilities";
 import ApiReference from "./pages/ApiReference";
 import DocCenter, { DocIntro } from "./pages/Docs";
+import TokenTest from "./pages/TokenTest";
 import PriceCatalog from "./pages/PriceCatalog";
 
 const { Sider, Content } = Layout;
@@ -148,6 +149,7 @@ export default function App() {
           <Route index element={<DocIntro />} />
           <Route path="api" element={<Navigate to="/docs/api/chat" replace />} />
           <Route path="api/:id" element={<ApiReference />} />
+          <Route path="test" element={<TokenTest />} />
           <Route path="capabilities" element={<Capabilities />} />
         </Route>
         <Route path="/" element={<Shell />}>

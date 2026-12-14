@@ -10,6 +10,12 @@ function DocNav() {
   return (
     <aside className="doc-nav">
       <NavLink to="/docs" end className={({ isActive }) => "doc-nav-item" + (isActive ? " active" : "")}>产品介绍</NavLink>
+      <NavLink
+        to="/docs/test"
+        className={({ isActive }) => "doc-nav-item" + (isActive ? " active" : "")}
+      >
+        调用测试
+      </NavLink>
       <div className="doc-nav-label">API 文档</div>
       {groups.map((group) => (
         <div className="doc-nav-group" key={group.title}>
@@ -127,6 +133,7 @@ export function DocIntro() {
 
       <h2>接下来</h2>
       <ul className="doc-links">
+        <li><Link to="/docs/test">调用测试</Link>：创建令牌后，用 curl 和 Python 分别测试 Chat Completions、Responses 和 Messages。</li>
         <li><Link to="/docs/api/chat">API 文档</Link>：每个接口的参数、响应、错误码和代码示例。</li>
         <li><Link to="/docs/capabilities">网关能力</Link>：请求在网关里经过的阶段，以及客户端协议到上游协议的直通和转换。</li>
       </ul>

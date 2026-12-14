@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Alert, Button, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, message } from "antd";
+import { Link } from "react-router-dom";
 import { api } from "../api";
 import { when } from "../format";
 import { DrawerFooter, StatusTag, drawerWidth } from "../ui";
@@ -86,7 +87,21 @@ export default function Tokens() {
         }}>新建</Button>
       </div>
       {err ? <Alert type="error" showIcon message={err} style={{ marginBottom: 12 }} /> : null}
-      {plain ? <Alert type="warning" showIcon style={{ marginBottom: 12 }} message="明文只显示这一次" description={<span style={{ wordBreak: "break-all" }}>{plain}</span>} /> : null}
+      {plain ? (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="明文只显示这一次"
+          description={(
+            <span>
+              <span style={{ wordBreak: "break-all" }}>{plain}</span>
+              {" "}
+              <Link to="/docs/test" state={{ key: plain }}>用 curl 和 Python 测试</Link>
+            </span>
+          )}
+        />
+      ) : null}
       <Space className="toolbar">
         {admin ? (
           <Select
