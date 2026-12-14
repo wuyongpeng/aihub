@@ -336,6 +336,16 @@ paths:
       responses:
         "200": {description: 每个模型的导入结果和汇总}
         "400": {description: 参数错误或供应商未启用}
+  /latency-stats:
+    get:
+      summary: 模型延迟分位数
+      description: 按模型和供应商统计首包与总时长的 p50 / p95 / p99。普通用户只看自己的调用。
+      parameters:
+        - in: query
+          name: days
+          schema: {type: integer, default: 7}
+      responses:
+        "200": {description: 分位数列表}
   /models:
     get:
       summary: 模型列表

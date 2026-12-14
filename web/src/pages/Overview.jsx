@@ -118,6 +118,7 @@ export default function Overview() {
   const [limits, setLimits] = useState(null);
   const [trend, setTrend] = useState(null);
   const [accountID, setAccountID] = useState();
+  const [latency, setLatency] = useState(null);
   const [err, setErr] = useState("");
 
   useEffect(() => {
@@ -125,6 +126,9 @@ export default function Overview() {
     api("/overview", { query: range === "today" ? { range: "today" } : {} })
       .then(setData)
       .catch((e) => setErr(e.message));
+    api("/latency-stats", { query: { days: range === "today" ? 1 : 7 } })
+      .then(setLatency)
+      .catch(() => setLatency(null));
   }, [range]);
 
   useEffect(() => {
@@ -228,6 +232,27 @@ export default function Overview() {
           />
         </div>
       </div>
+      {latency?.items?.length ? (
+        <div className="panel" style={{ marginBottom: 16 }}>
+          <h3>模型延迟分位数</h3>
+          <p className="hint">首包和总时长的 p50 / p95 / p99，单位毫秒，按模型和供应商统计，最近 {latency.days} 天。</p>
+          <Table size="small" pagination={false} rowKey={(row) => row.model + "/" + row.provider}
+            dataSource={latency.items}
+            columns={[
+              { title: "模型", dataIndex: "model" },
+              { title: "供应商", dataIndex: "provider", render: (v) => v || "—" },
+              { title: "请求数", dataIndex: "requests", align: "right" },
+              { title: "错误率", dataIndex: "error_rate", align: "right", render: (v) => (v == null ? "—" : (v * 100).toFixed(1) + "%") },
+              { title: "首包 p50", dataIndex: "ttft_p50_ms", align: "right", render: ms },
+              { title: "首包 p95", dataIndex: "ttft_p95_ms", align: "right", render: ms },
+              { title: "首包 p99", dataIndex: "ttft_p99_ms", align: "right", render: ms },
+              { title: "总时长 p50", dataIndex: "total_p50_ms", align: "right", render: ms },
+              { title: "总时长 p95", dataIndex: "total_p95_ms", align: "right", render: ms },
+              { title: "总时长 p99", dataIndex: "total_p99_ms", align: "right", render: ms },
+            ]}
+          />
+        </div>
+      ) : null}
       <div className="split">
         <div className="panel">
           <h3>最近调用</h3>

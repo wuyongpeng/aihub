@@ -85,11 +85,11 @@ func (s *PG) Authenticate(ctx context.Context, keyHash string) (*Principal, erro
 	var p Principal
 	var tenant *string
 	err := s.pool.QueryRow(ctx, `
-		SELECT a.id, a.username, NULL, k.id, k.expires_at, k.model_scope_mode, k.allowed_models
+		SELECT a.id, a.username, NULL, k.id, k.expires_at, k.model_scope_mode, k.allowed_models, k.capture_payload
 		FROM tokens k
 		JOIN admin_users a ON a.id = k.user_id
 		WHERE k.key_hash = $1 AND k.status = 'active' AND a.status = 'active'
-	`, keyHash).Scan(&p.UserID, &p.Name, &tenant, &p.TokenID, &p.ExpiresAt, &p.ModelScopeMode, &p.AllowedModels)
+	`, keyHash).Scan(&p.UserID, &p.Name, &tenant, &p.TokenID, &p.ExpiresAt, &p.ModelScopeMode, &p.AllowedModels, &p.CapturePayload)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return nil, ErrNotFound

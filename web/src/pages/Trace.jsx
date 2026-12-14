@@ -127,6 +127,32 @@ export default function Trace() {
             ))}
           </div>
         ) : null}
+        {data.usage ? (
+          <div className="panel">
+            <h3>Token 与耗时</h3>
+            <dl className="detail-list">
+              <dt>输入 Token</dt><dd>{data.usage.input_tokens ?? "上游未返回"}</dd>
+              <dt>输出 Token</dt><dd>{data.usage.output_tokens ?? "上游未返回"}</dd>
+              <dt>首包</dt><dd>{data.usage.ttft_ms != null ? data.usage.ttft_ms + " 毫秒" : "—"}</dd>
+              <dt>总时长</dt><dd>{data.usage.duration_ms != null ? data.usage.duration_ms + " 毫秒" : "—"}</dd>
+              <dt>流式</dt><dd>{data.usage.stream ? "是" : "否"}</dd>
+            </dl>
+          </div>
+        ) : null}
+        {data.payload ? (
+          <div className="split">
+            <div className="panel">
+              <h3>Prompt{data.payload.request_truncated ? <span className="hint">（已截断）</span> : null}</h3>
+              <pre className="payload">{data.payload.request || "（空）"}</pre>
+            </div>
+            <div className="panel">
+              <h3>Response{data.payload.response_truncated ? <span className="hint">（已截断）</span> : null}</h3>
+              <pre className="payload">{data.payload.response || "（空）"}</pre>
+            </div>
+          </div>
+        ) : (
+          <p className="hint">这次调用没有保存正文。在令牌里打开“记录请求和响应正文”，或把网关配置的 payload_mode 设为 all，之后的调用会在这里显示 Prompt 和 Response。</p>
+        )}
         {data.latency ? <LatencyBars latency={data.latency} /> : null}
         {data.stream ? <StreamChart stream={data.stream} /> : null}
         {data.upstream_error_summary ? <p className="hint">上游错误摘要：{data.upstream_error_summary}</p> : null}

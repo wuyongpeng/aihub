@@ -209,3 +209,86 @@ func (s *PG) ModelProviderQuality(ctx context.Context, modelID, providerID int64
 	`, modelID, providerID, since).Scan(&out.Requests, &out.Errors, &out.AvgTTFT)
 	return out, err
 }
+
+// UsageByRequest 返回某次调用的 token 和耗时摘要，给 Trace 页展示。
+func (s *PG) UsageByRequest(ctx context.Context, requestID string) (map[string]any, error) {
+	var input, output, total *int64
+	var ttft, dur *int64
+	var stream bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT input_tokens, output_tokens, total_tokens, gateway_ttft_ms, total_duration_ms, is_stream
+		FROM usage_records WHERE request_id=$1 ORDER BY id DESC LIMIT 1
+	`, requestID).Scan(&input, &output, &total, &ttft, &dur, &stream)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"input_tokens": input, "output_tokens": output, "total_tokens": total,
+		"ttft_ms": ttft, "duration_ms": dur, "stream": stream,
+	}, nil
+}
+
+// LatencyRow 是一个模型在一个供应商上的延迟分位数。
+type LatencyRow struct {
+	Model         string   `json:"model"`
+	Provider      string   `json:"provider"`
+	UpstreamModel string   `json:"upstream_model"`
+	Requests      int64    `json:"requests"`
+	ErrorRate     float64  `json:"error_rate"`
+	TTFTP50       *float64 `json:"ttft_p50_ms"`
+	TTFTP95       *float64 `json:"ttft_p95_ms"`
+	TTFTP99       *float64 `json:"ttft_p99_ms"`
+	TotalP50      *float64 `json:"total_p50_ms"`
+	TotalP95      *float64 `json:"total_p95_ms"`
+	TotalP99      *float64 `json:"total_p99_ms"`
+}
+
+// LatencyStats 按模型和供应商统计首包与总时长的 p50 / p95 / p99。
+func (s *PG) LatencyStats(ctx context.Context, from, to time.Time, userID int64) ([]map[string]any, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT COALESCE(NULLIF(model_alias,''), '') AS model, COALESCE(provider,'') AS provider,
+		       percentile_cont(0.5) WITHIN GROUP (ORDER BY gateway_ttft_ms)::float8,
+		       percentile_cont(0.95) WITHIN GROUP (ORDER BY gateway_ttft_ms)::float8,
+		       percentile_cont(0.99) WITHIN GROUP (ORDER BY gateway_ttft_ms)::float8,
+		       percentile_cont(0.5) WITHIN GROUP (ORDER BY total_duration_ms)::float8,
+		       percentile_cont(0.95) WITHIN GROUP (ORDER BY total_duration_ms)::float8,
+		       percentile_cont(0.99) WITHIN GROUP (ORDER BY total_duration_ms)::float8,
+		       COUNT(*),
+		       COUNT(*) FILTER (WHERE status <> 'success')::float8 / NULLIF(COUNT(*), 0)::float8
+		FROM usage_records
+		WHERE created_at >= $1 AND created_at < $2 AND ($3::bigint = 0 OR user_id = $3)
+		GROUP BY 1, 2
+		ORDER BY COUNT(*) DESC
+	`, from, to, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var r LatencyRow
+		if err := rows.Scan(&r.Model, &r.Provider, &r.TTFTP50, &r.TTFTP95, &r.TTFTP99, &r.TotalP50, &r.TotalP95, &r.TotalP99, &r.Requests, &r.ErrorRate); err != nil {
+			return nil, err
+		}
+		out = append(out, map[string]any{
+			"model": r.Model, "provider": r.Provider, "requests": r.Requests, "error_rate": r.ErrorRate,
+			"ttft_p50_ms": r.TTFTP50, "ttft_p95_ms": r.TTFTP95, "ttft_p99_ms": r.TTFTP99,
+			"total_p50_ms": r.TotalP50, "total_p95_ms": r.TotalP95, "total_p99_ms": r.TotalP99,
+		})
+	}
+	return out, rows.Err()
+}
+
+func (s *PG) SetTokenPayloadCapture(ctx context.Context, tokenID int64, on bool) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE tokens SET capture_payload=$2 WHERE id=$1`, tokenID, on)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

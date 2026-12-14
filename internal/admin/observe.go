@@ -287,6 +287,15 @@ func (a *API) getTrace(w http.ResponseWriter, r *http.Request) {
 	if requestRole(r) == "admin" && row.UpstreamError != "" {
 		out["upstream_error_summary"] = redactUpstream(row.UpstreamError)
 	}
+	if u, err := a.store.UsageByRequest(r.Context(), row.RequestID); err == nil {
+		out["usage"] = u
+	}
+	if p, err := a.store.GetPayload(r.Context(), row.RequestID); err == nil {
+		out["payload"] = map[string]any{
+			"request": p.Request, "response": p.Response,
+			"request_truncated": p.RequestTruncated, "response_truncated": p.ResponseTruncated,
+		}
+	}
 	writeData(w, http.StatusOK, out)
 }
 

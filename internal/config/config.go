@@ -21,6 +21,7 @@ type Config struct {
 	RateLimit       RateLimit     `yaml:"ratelimit"`
 	CatalogCacheTTL time.Duration `yaml:"catalog_cache_ttl"`
 	Log             Log           `yaml:"log"`
+	Observability   Observability `yaml:"observability"`
 }
 
 type Server struct {
@@ -56,6 +57,14 @@ type Proxy struct {
 	DefaultIdleTimeout      time.Duration `yaml:"default_idle_timeout"`
 	DefaultTotalTimeout     time.Duration `yaml:"default_total_timeout"`
 	ForwardMockHeaders      bool          `yaml:"forward_mock_headers"`
+}
+
+// Observability 控制请求和响应正文的采集。
+// PayloadMode：off 关闭；token 只记录打开了开关的令牌；errors 只记录失败的请求；all 全部记录。
+type Observability struct {
+	PayloadMode          string `yaml:"payload_mode"`
+	PayloadMaxBytes      int    `yaml:"payload_max_bytes"`
+	PayloadRetentionDays int    `yaml:"payload_retention_days"`
 }
 
 type Usage struct {
@@ -106,6 +115,11 @@ func Default() Config {
 			DefaultFirstByteTimeout: 30 * time.Second,
 			DefaultIdleTimeout:      60 * time.Second,
 			DefaultTotalTimeout:     5 * time.Minute,
+		},
+		Observability: Observability{
+			PayloadMode:          "token",
+			PayloadMaxBytes:      32768,
+			PayloadRetentionDays: 7,
 		},
 		Usage: Usage{
 			QueueSize:     10000,

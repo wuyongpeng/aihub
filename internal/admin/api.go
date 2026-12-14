@@ -72,6 +72,7 @@ func (a *API) Routes(r chi.Router) {
 		r.Get("/rate-limits", a.rateLimits)
 		r.Get("/traces/{request_id}", a.getTrace)
 		r.Get("/cost-trend", a.costTrend)
+		r.Get("/latency-stats", a.latencyStats)
 		r.Get("/accounts", a.listAccounts)
 		r.Put("/accounts/{id}", a.updateAccount)
 		r.Get("/tokens", a.listAllTokens)
@@ -272,6 +273,7 @@ func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt      *time.Time `json:"expires_at"`
 		ModelScopeMode string     `json:"model_scope_mode"`
 		AllowedModels  []string   `json:"allowed_models"`
+		CapturePayload bool       `json:"capture_payload"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	if req.ModelScopeMode == "" {
@@ -297,6 +299,13 @@ func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "token.create", "token", strconv.FormatInt(k.ID, 10), "ok", nil, publicToken(k), nil)
+	if req.CapturePayload {
+		if err := a.store.SetTokenPayloadCapture(r.Context(), k.ID, true); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		k.CapturePayload = true
+	}
 	k.Plaintext = plain
 	writeData(w, 201, k)
 }

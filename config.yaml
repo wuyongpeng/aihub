@@ -55,3 +55,10 @@ catalog_cache_ttl: 5s
 log:
   level: info
   format: text
+
+# 请求和响应正文的采集。off 关闭；token 只记录打开了"记录请求和响应正文"开关的令牌；errors 只记录失败的请求；all 全部记录。
+# 正文脱敏并加密，按 payload_retention_days 清理。演示时可以改成 all。
+observability:
+  payload_mode: token
+  payload_max_bytes: 32768
+  payload_retention_days: 7

@@ -18,6 +18,7 @@ type Principal struct {
 	ExpiresAt      *time.Time
 	ModelScopeMode string
 	AllowedModels  []string
+	CapturePayload bool
 }
 
 func (p *Principal) Expired(now time.Time) bool {
@@ -119,6 +120,7 @@ type Token struct {
 	ExpiresAt      *time.Time `json:"expires_at"`
 	ModelScopeMode string     `json:"model_scope_mode"`
 	AllowedModels  []string   `json:"allowed_models"`
+	CapturePayload bool       `json:"capture_payload"`
 	LastUsedAt     *time.Time `json:"last_used_at"`
 	Plaintext      string     `json:"plaintext,omitempty"`
 }

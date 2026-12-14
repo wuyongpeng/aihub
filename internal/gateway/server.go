@@ -31,6 +31,8 @@ type Pinger interface {
 }
 
 type Server struct {
+	payloadMode string
+	payloadMax  int
 	store       store.GatewayStore
 	limiter     *ratelimit.Limiter
 	proxy       *proxy.Proxy
@@ -60,6 +62,63 @@ type limitCache struct {
 	lim store.Limits
 	exp time.Time
 }
+
+// payloadMode 等取值和 config.Observability.PayloadMode 一致。
+const (
+	payloadOff    = "off"
+	payloadToken  = "token"
+	payloadErrors = "errors"
+	payloadAll    = "all"
+)
+
+// SetPayloadCapture 打开正文采集。采集只旁路复制发给客户端的字节，不改写转发内容。
+func (s *Server) SetPayloadCapture(mode string, maxBytes int) {
+	switch mode {
+	case payloadOff, payloadToken, payloadErrors, payloadAll:
+		s.payloadMode = mode
+	}
+	if maxBytes > 0 {
+		s.payloadMax = maxBytes
+	}
+}
+
+// captureWriter 把写给客户端的字节复制一份到缓冲区，超过上限后停止复制并标记截断。
+type captureWriter struct {
+	http.ResponseWriter
+	buf         []byte
+	limit       int
+	truncated   bool
+	contentType string
+}
+
+func (c *captureWriter) WriteHeader(code int) {
+	if c.contentType == "" {
+		c.contentType = c.Header().Get("Content-Type")
+	}
+	c.ResponseWriter.WriteHeader(code)
+}
+
+func (c *captureWriter) Write(b []byte) (int, error) {
+	if room := c.limit - len(c.buf); room > 0 {
+		if len(b) > room {
+			c.buf = append(c.buf, b[:room]...)
+			c.truncated = true
+		} else {
+			c.buf = append(c.buf, b...)
+		}
+	} else {
+		c.truncated = true
+	}
+	return c.ResponseWriter.Write(b)
+}
+
+func (c *captureWriter) Flush() {
+	if f, ok := c.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (c *captureWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 func New(st store.GatewayStore, limiter *ratelimit.Limiter, br *breaker.Breaker, sink UsageSink, redis Pinger, log *slog.Logger, keepalive time.Duration, cacheTTL time.Duration, maxBody int64, forwardMock bool) *Server {
 	if log == nil {
@@ -157,6 +216,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 	reqID := auth.RequestID(r)
 	w.Header().Set("X-Request-Id", reqID)
 	tw := &trackWriter{ResponseWriter: w}
+	// cw 把写给客户端的字节复制一份，正文采集关闭时缓冲区保持为空。
+	cw := &captureWriter{ResponseWriter: tw, limit: s.payloadMax}
 	log := s.log.With("request_id", reqID, "protocol", protocol)
 	call, _ := r.Context().Value(consoleKey{}).(*consoleCall)
 	stages := usage.NewTraceBuilder()
@@ -191,6 +252,15 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			}
 		}
 		rec.TotalDurationMs = time.Since(started).Milliseconds()
+		if rec.Payload != nil {
+			if s.payloadMode == payloadErrors && rec.Status == "success" {
+				rec.Payload = nil
+			} else {
+				rec.Payload.Response = cw.buf
+				rec.Payload.ResponseTruncated = cw.truncated
+				rec.Payload.ResponseContentType = cw.contentType
+			}
+		}
 		if call != nil && call.record != nil {
 			*call.record = rec
 		}
@@ -259,6 +329,19 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		stages.Fail("auth", apierr.InvalidRequest)
 		s.fail(tw, &rec, protocol, apierr.InvalidRequest, "invalid request body", reqID)
 		return
+	}
+	// 正文采集：按全局模式决定，errors 模式先缓冲，请求结束后失败才保留。
+	capture := s.payloadMode == payloadAll || s.payloadMode == payloadErrors
+	if s.payloadMode == payloadToken && principal.CapturePayload {
+		capture = true
+	}
+	if capture && !s.traceOff {
+		req := body
+		truncated := false
+		if s.payloadMax > 0 && len(req) > s.payloadMax {
+			req, truncated = req[:s.payloadMax], true
+		}
+		rec.Payload = &usage.Payload{Request: req, RequestTruncated: truncated}
 	}
 	modelName, stream, ok := parseModel(body)
 	if !ok {
@@ -416,7 +499,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 	price = priceForRoutes(r.Context(), s, ordered, price)
 	out := s.proxy.Serve(proxy.Input{
 		Context:            r.Context(),
-		Response:           tw,
+		Response:           cw,
 		Protocol:           protocol,
 		Body:               body,
 		ModelAlias:         modelName,

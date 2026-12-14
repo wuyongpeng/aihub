@@ -58,11 +58,11 @@ func (s *PG) attachAccountStats(ctx context.Context, items []Account) error {
 	return nil
 }
 
-const tokenCols = `t.id, t.user_id, COALESCE(a.username,''), t.key_prefix, t.name, t.status, t.created_at, t.revoked_at, t.expires_at, t.model_scope_mode, t.allowed_models, t.last_used_at`
+const tokenCols = `t.id, t.user_id, COALESCE(a.username,''), t.key_prefix, t.name, t.status, t.created_at, t.revoked_at, t.expires_at, t.model_scope_mode, t.allowed_models, t.last_used_at, t.capture_payload`
 
 func scanToken(row pgx.Row) (Token, error) {
 	var k Token
-	err := row.Scan(&k.ID, &k.UserID, &k.Username, &k.Prefix, &k.Name, &k.Status, &k.CreatedAt, &k.RevokedAt, &k.ExpiresAt, &k.ModelScopeMode, &k.AllowedModels, &k.LastUsedAt)
+	err := row.Scan(&k.ID, &k.UserID, &k.Username, &k.Prefix, &k.Name, &k.Status, &k.CreatedAt, &k.RevokedAt, &k.ExpiresAt, &k.ModelScopeMode, &k.AllowedModels, &k.LastUsedAt, &k.CapturePayload)
 	if k.AllowedModels == nil {
 		k.AllowedModels = []string{}
 	}
@@ -126,6 +126,7 @@ func (s *PG) InsertTokenFull(ctx context.Context, userID int64, name, prefix, ha
 }
 
 type TokenPatch struct {
+	CapturePayload *bool
 	Name           string
 	ExpiresAt      *time.Time
 	ClearExpires   bool
@@ -145,9 +146,10 @@ func (s *PG) UpdateToken(ctx context.Context, id int64, patch TokenPatch) (Token
 		SET name=$2,
 		    expires_at=CASE WHEN $3 THEN NULL ELSE COALESCE($4, expires_at) END,
 		    model_scope_mode=$5,
-		    allowed_models=$6
+		    allowed_models=$6,
+		    capture_payload=COALESCE($7, capture_payload)
 		WHERE id=$1
-	`, id, patch.Name, patch.ClearExpires, patch.ExpiresAt, patch.ModelScopeMode, patch.AllowedModels)
+	`, id, patch.Name, patch.ClearExpires, patch.ExpiresAt, patch.ModelScopeMode, patch.AllowedModels, patch.CapturePayload)
 	if err != nil {
 		return Token{}, err
 	}

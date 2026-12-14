@@ -50,6 +50,7 @@ type Record struct {
 	TenantID             string
 	CreatedAt            time.Time
 	Trace                *TraceDoc
+	Payload              *Payload
 }
 
 // Cost 按「美元 / 100 万 token」计算。任一端 token 未知时返回 nil，不把未知当成 0。

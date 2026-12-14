@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Alert, Button, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, message } from "antd";
+import { Alert, Button, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, message } from "antd";
 import { api } from "../api";
 import { when } from "../format";
 import { DrawerFooter, StatusTag, drawerWidth } from "../ui";
@@ -43,6 +43,7 @@ export default function Tokens() {
       allowed_models: models,
       expires_at: v.expires_at ? new Date(v.expires_at).toISOString() : null,
       clear_expires: !v.expires_at,
+      capture_payload: !!v.capture_payload,
     };
     const send = async () => {
       try {
@@ -79,7 +80,7 @@ export default function Tokens() {
           <p>令牌属于当前账号。明文只在创建时出现一次。过期或不在白名单内的模型，对外和无效令牌是同一种错误。限流按账号计算。</p>
         </div>
         <Button type="primary" onClick={() => {
-          const value = { user_id: userID, name: "", model_scope_mode: "all", allowed_models: "" };
+          const value = { user_id: userID, name: "", model_scope_mode: "all", allowed_models: "", capture_payload: false };
           setEditing(value);
           form.setFieldsValue(value);
         }}>新建</Button>
@@ -169,6 +170,10 @@ export default function Tokens() {
           </Form.Item>
           <Form.Item name="allowed_models" label="白名单别名" extra="多个别名用逗号分隔。白名单为空时，保存前会提示：该令牌将拒绝全部模型。">
             <Input />
+          </Form.Item>
+          <Form.Item name="capture_payload" label="记录请求和响应正文" valuePropName="checked"
+            extra="打开后，这个令牌的调用会在调用过程页保存 Prompt 和 Response，敏感信息脱敏，默认保留 7 天。需要在网关配置里把 payload_mode 设为 token 或 all。">
+            <Switch />
           </Form.Item>
         </Form>
       </Drawer>

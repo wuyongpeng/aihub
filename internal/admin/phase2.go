@@ -67,6 +67,7 @@ func (a *API) updateToken(w http.ResponseWriter, r *http.Request) {
 		ClearExpires   bool       `json:"clear_expires"`
 		ModelScopeMode string     `json:"model_scope_mode"`
 		AllowedModels  []string   `json:"allowed_models"`
+		CapturePayload *bool      `json:"capture_payload"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, "invalid body")
@@ -87,7 +88,7 @@ func (a *API) updateToken(w http.ResponseWriter, r *http.Request) {
 	}
 	got, err := a.store.UpdateToken(r.Context(), id, store.TokenPatch{
 		Name: req.Name, ExpiresAt: req.ExpiresAt, ClearExpires: req.ClearExpires,
-		ModelScopeMode: req.ModelScopeMode, AllowedModels: req.AllowedModels,
+		ModelScopeMode: req.ModelScopeMode, AllowedModels: req.AllowedModels, CapturePayload: req.CapturePayload,
 	})
 	if err != nil {
 		a.audit(r, "token.update", "token", strconv.FormatInt(id, 10), "error", publicToken(before), nil, err)
