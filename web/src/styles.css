@@ -238,3 +238,40 @@ body { overflow-x: auto; }
   .play-grid { grid-template-columns: 1fr; }
   .bar-row { grid-template-columns: 90px 1fr 72px; }
 }
+
+/* 接口手册 */
+.api-page { max-width: 1280px; }
+.api-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; align-items: start; }
+.api-toc { position: sticky; top: 16px; }
+.api-toc-group { margin-bottom: 14px; }
+.api-toc-label { font-size: 12px; color: #66706c; padding: 0 8px 4px; }
+.api-toc-item { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; text-align: left; padding: 6px 8px; border-radius: 8px; cursor: pointer; font: inherit; font-size: 13px; color: #1c2430; }
+.api-toc-item:hover { background: #eef1f0; }
+.api-toc-item.active { background: #e7f3f1; color: #1f6f64; font-weight: 650; }
+.api-toc-method { margin: 0; min-width: 44px; text-align: center; font-size: 11px; line-height: 18px; }
+.api-main { min-width: 0; }
+.api-title h2 { margin: 0 0 6px; font-size: 20px; font-weight: 650; }
+.api-title p { margin: 0 0 12px; color: #66706c; }
+.api-endpoint { display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid #e4eae7; border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; }
+.api-method { margin: 0; min-width: 56px; text-align: center; font-weight: 700; }
+.api-path { flex: 1; font-family: "SFMono-Regular", Menlo, Consolas, monospace; font-size: 14px; }
+.api-base { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; padding: 0 2px; }
+.api-base code { font-family: "SFMono-Regular", Menlo, Consolas, monospace; font-size: 13px; background: #eef1f0; border-radius: 6px; padding: 2px 8px; }
+.api-section { background: #fff; border: 1px solid #e4eae7; border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+.api-section-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.api-section-head h2 { margin: 0; font-size: 15px; }
+.api-code { border: 1px solid #e4eae7; border-radius: 10px; overflow: hidden; background: #fbfcfb; }
+.api-code-head { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px 4px 12px; border-bottom: 1px solid #eef1f0; font-size: 12px; color: #66706c; }
+.api-code pre { margin: 0; padding: 12px 14px; overflow: auto; max-height: 460px; font-family: "SFMono-Regular", Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.6; white-space: pre; }
+.api-table .ant-table { background: transparent; }
+.api-table .ant-table-thead > tr > th { background: #f7f8f7; font-weight: 650; }
+.api-param { font-family: "SFMono-Regular", Menlo, Consolas, monospace; font-size: 12.5px; background: #f1f4f2; border-radius: 4px; padding: 1px 6px; }
+.api-type { font-family: "SFMono-Regular", Menlo, Consolas, monospace; font-size: 12px; color: #1f6f64; }
+.api-desc { font-size: 13px; line-height: 1.6; }
+.api-meta { color: #66706c; font-size: 12px; margin-top: 2px; }
+.api-meta code { font-family: "SFMono-Regular", Menlo, Consolas, monospace; background: #f1f4f2; border-radius: 4px; padding: 0 5px; }
+.api-notes { margin: 10px 0 0; padding-left: 18px; color: #66706c; font-size: 13px; line-height: 1.7; }
+.api-binary { margin: 0; font-size: 13px; line-height: 1.7; }
+.api-sample-model { display: flex; align-items: center; gap: 8px; }
+@media (max-width: 900px) { .api-layout { grid-template-columns: 1fr; } .api-toc { position: static; } }
+
