@@ -18,7 +18,7 @@ export default function Accounts() {
       <div className="page-head">
         <div>
           <h1>用户</h1>
-          <p>每个登录用户有自己的令牌、用量和限流。同一用户下的令牌共用 RPM、TPM 和并发上限。0 表示不限制。停用后，这个用户的令牌不能再调用。</p>
+          <p>每个登录用户有自己的令牌、用量和限流。费用按人民币计。新用户默认每天 0.5 元、总额 1 元。同一用户下的令牌共用这些上限。0 表示不限制。停用后，这个用户的令牌不能再调用。</p>
         </div>
       </div>
       {err ? <Alert type="error" showIcon message={err} /> : null}
@@ -30,13 +30,16 @@ export default function Accounts() {
         pagination={false}
         tableLayout="fixed"
         columns={[
-          { title: "用户", dataIndex: "username", width: 140 },
+          { title: "用户", dataIndex: "username", width: 120 },
+          { title: "邮箱", dataIndex: "email", width: 180, render: (v) => v || "—" },
           { title: "角色", dataIndex: "role", width: 80, render: (v) => (v === "admin" ? "管理员" : "普通用户") },
           { title: "状态", dataIndex: "status", width: 80, render: (v) => <StatusTag value={v} /> },
           { title: "令牌", dataIndex: "token_count", width: 70, render: num },
           { title: "调用", dataIndex: "requests", width: 90, render: num },
           { title: "Token", dataIndex: "total_tokens", width: 110, render: num },
-          { title: "费用", dataIndex: "cost", width: 100, render: money },
+          { title: "费用", dataIndex: "cost", width: 90, render: money },
+          { title: "今日额度", width: 140, render: (_, row) => `${money(row.spent_today)} / ${row.daily_spend_limit ? money(row.daily_spend_limit) : "不限"}` },
+          { title: "总额度", width: 140, render: (_, row) => `${money(row.spent_total)} / ${row.total_spend_limit ? money(row.total_spend_limit) : "不限"}` },
           { title: "RPM", dataIndex: "rpm_limit", width: 70 },
           { title: "操作", width: 90, render: (_, row) => <Button size="small" onClick={() => { setEditing(row); form.setFieldsValue(row); }}>编辑</Button> },
         ]}
@@ -67,6 +70,8 @@ export default function Accounts() {
           <Form.Item name="tpm_limit" label="TPM"><InputNumber min={0} style={{ width: "100%" }} /></Form.Item>
           <Form.Item name="tpd_limit" label="今日 Token"><InputNumber min={0} style={{ width: "100%" }} /></Form.Item>
           <Form.Item name="concurrency_limit" label="并发"><InputNumber min={0} style={{ width: "100%" }} /></Form.Item>
+          <Form.Item name="daily_spend_limit" label="每日费用额度（元）"><InputNumber min={0} step={0.1} style={{ width: "100%" }} /></Form.Item>
+          <Form.Item name="total_spend_limit" label="总费用额度（元）"><InputNumber min={0} step={0.1} style={{ width: "100%" }} /></Form.Item>
         </Form>
       </Drawer>
     </div>

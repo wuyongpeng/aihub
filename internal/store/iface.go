@@ -18,5 +18,6 @@ type GatewayStore interface {
 	ListModels(ctx context.Context) ([]PublicModel, error)
 	CurrentPrice(ctx context.Context, modelID int64, at time.Time) (Price, bool, error)
 	Limits(ctx context.Context, userID int64) (Limits, error)
+	Spend(ctx context.Context, userID int64) (today, total float64, err error)
 	InsertUsage(ctx context.Context, rows []usage.Record) error
 }

@@ -155,6 +155,8 @@ body { overflow-x: auto; }
   color: #5f6864;
   font-size: 13px;
 }
+.sider-user { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sider-email { color: #8a938f; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .main,
 .main > .ant-layout-content { min-width: 0; background: #f7f8f7; }
 .topbar { display: flex; justify-content: flex-end; align-items: center; height: 44px; padding: 0 24px; border-bottom: 1px solid #e4eae7; background: #f7f8f7; position: sticky; top: 0; z-index: 10; }

@@ -148,6 +148,15 @@ func (s *Server) handlePassthrough(w http.ResponseWriter, r *http.Request, proto
 		s.fail(tw, &rec, "chat", apierr.Internal, "internal error", reqID)
 		return
 	}
+	if msg, spendErr := s.spendMessage(r.Context(), principal.UserID, limits); spendErr != nil {
+		stages.Fail("limit", apierr.Internal)
+		s.fail(tw, &rec, "chat", apierr.Internal, "internal error", reqID)
+		return
+	} else if msg != "" {
+		stages.Fail("limit", apierr.RateLimitExceeded)
+		s.fail(tw, &rec, "chat", apierr.RateLimitExceeded, msg, reqID)
+		return
+	}
 	estimate := estimateTokens(body)
 	if s.limiter != nil {
 		lease, err = s.limiter.Acquire(r.Context(), principal.UserID, ratelimit.Limits{

@@ -119,6 +119,7 @@ export default function Overview() {
   const [trend, setTrend] = useState(null);
   const [accountID, setAccountID] = useState();
   const [latency, setLatency] = useState(null);
+  const [quota, setQuota] = useState(null);
   const [err, setErr] = useState("");
 
   useEffect(() => {
@@ -148,6 +149,10 @@ export default function Overview() {
       .then(setTrend)
       .catch(() => setTrend({ items: [] }));
   }, [accountID]);
+
+  useEffect(() => {
+    api("/me").then(setQuota).catch(() => setQuota(null));
+  }, []);
 
   const s = data?.summary || {};
   return (
@@ -187,6 +192,8 @@ export default function Overview() {
         <div className="stat"><div className="k">调用量</div><div className="v">{num(s.requests)}</div></div>
         <div className="stat"><div className="k">Token</div><div className="v">{num(s.total_tokens)}</div></div>
         <div className="stat"><div className="k">费用</div><div className="v">{money(s.cost)}</div></div>
+        {quota ? <div className="stat"><div className="k">今日费用额度</div><div className="v">{money(quota.spent_today)} / {quota.daily_spend_limit ? money(quota.daily_spend_limit) : "不限"}</div></div> : null}
+        {quota ? <div className="stat"><div className="k">总费用额度</div><div className="v">{money(quota.spent_total)} / {quota.total_spend_limit ? money(quota.total_spend_limit) : "不限"}</div></div> : null}
         <div className="stat"><div className="k">成功率</div><div className="v">{pct(s.success_rate)}</div></div>
         <div className="stat"><div className="k">平均 TTFT</div><div className="v">{ms(s.avg_ttft_ms)}</div></div>
         <div className="stat"><div className="k">P95 TTFT</div><div className="v">{ms(s.p95_ttft_ms)}</div></div>

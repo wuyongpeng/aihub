@@ -169,7 +169,24 @@ func (m *Mem) Limits(ctx context.Context, userID int64) (Limits, error) {
 	if !ok {
 		return Limits{}, ErrNotFound
 	}
-	return Limits{RPM: account.RPMLimit, TPM: account.TPMLimit, TPD: account.TPDLimit, Concurrency: account.Concurrency}, nil
+	return Limits{RPM: account.RPMLimit, TPM: account.TPMLimit, TPD: account.TPDLimit, Concurrency: account.Concurrency, DailySpend: account.DailySpend, TotalSpend: account.TotalSpend}, nil
+}
+
+func (m *Mem) Spend(ctx context.Context, userID int64) (float64, float64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	start := time.Now().Truncate(24 * time.Hour)
+	var today, total float64
+	for _, row := range m.usage {
+		if row.UserID == nil || *row.UserID != userID || row.Cost == nil {
+			continue
+		}
+		total += *row.Cost
+		if !row.CreatedAt.Before(start) {
+			today += *row.Cost
+		}
+	}
+	return today, total, nil
 }
 
 func (m *Mem) InsertUsage(ctx context.Context, rows []usage.Record) error {

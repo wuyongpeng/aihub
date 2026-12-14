@@ -447,6 +447,15 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 		s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
 		return
 	}
+	if msg, spendErr := s.spendMessage(r.Context(), principal.UserID, limits); spendErr != nil {
+		stages.Fail("limit", apierr.Internal)
+		s.fail(tw, &rec, protocol, apierr.Internal, "internal error", reqID)
+		return
+	} else if msg != "" {
+		stages.Fail("limit", apierr.RateLimitExceeded)
+		s.fail(tw, &rec, protocol, apierr.RateLimitExceeded, msg, reqID)
+		return
+	}
 	estimate := estimateTokens(body)
 	if s.limiter != nil {
 		lease, err = s.limiter.Acquire(r.Context(), principal.UserID, ratelimit.Limits{
@@ -799,6 +808,23 @@ func (s *Server) model(ctx context.Context, alias string) (*store.ResolvedModel,
 		s.mu.Unlock()
 	}
 	return m, price, nil
+}
+
+func (s *Server) spendMessage(ctx context.Context, userID int64, limits store.Limits) (string, error) {
+	if limits.DailySpend <= 0 && limits.TotalSpend <= 0 {
+		return "", nil
+	}
+	today, total, err := s.store.Spend(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if limits.TotalSpend > 0 && total >= limits.TotalSpend {
+		return "费用总额度已用完", nil
+	}
+	if limits.DailySpend > 0 && today >= limits.DailySpend {
+		return "今日费用额度已用完，将于次日零点恢复", nil
+	}
+	return "", nil
 }
 
 func (s *Server) accountLimits(ctx context.Context, userID int64) (store.Limits, error) {

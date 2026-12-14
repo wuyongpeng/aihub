@@ -81,7 +81,7 @@ flowchart LR
 
 非流式：网关 TTFT 是整段正文写给客户端的时刻；上游 TTFT 是读到正文第一块的时刻；正文里有内容时，内容首 token 记在整段正文读完的时刻。
 
-Token 上游没给就保持 NULL。费用按写入当时的价格快照计算，单位是美元 / 100 万 token：`(input_tokens * input_price + output_tokens * output_price) / 1e6`。任一端 token 未知时费用也是 NULL。
+Token 上游没给就保持 NULL。费用按写入当时的价格快照计算，单位是人民币元 / 100 万 token。已有美元售价和历史费用在迁移时按 1 美元 = 7.2 人民币换算：`(input_tokens * input_price + output_tokens * output_price) / 1e6`。任一端 token 未知时费用也是 NULL。
 
 ## Redis 降级
 

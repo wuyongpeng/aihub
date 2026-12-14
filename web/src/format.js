@@ -9,7 +9,7 @@ export function money(v) {
   if (v === null || v === undefined || v === "") return "—";
   const n = Number(v);
   if (Number.isNaN(n)) return "—";
-  return "$" + n.toFixed(n >= 1 ? 2 : 4);
+  return "¥" + n.toFixed(n >= 1 ? 2 : 4);
 }
 
 export function ms(v) {

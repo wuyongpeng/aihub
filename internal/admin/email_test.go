@@ -196,6 +196,20 @@ func TestEmailLoginCreatesUserAndRejectsDisabled(t *testing.T) {
 	if stored != normalizeMust(email) {
 		t.Fatalf("stored email %s", stored)
 	}
+	req := httptest.NewRequest(http.MethodGet, "/me", nil)
+	req.AddCookie(login.Result().Cookies()[0])
+	me := httptest.NewRecorder()
+	h.ServeHTTP(me, req)
+	if me.Code != http.StatusOK {
+		t.Fatalf("me %d %s", me.Code, me.Body.String())
+	}
+	info := decodeData(t, me)
+	if info["email"] != normalizeMust(email) {
+		t.Fatalf("me email %v", info)
+	}
+	if info["daily_spend_limit"] != 0.5 || info["total_spend_limit"] != 1.0 || info["currency"] != "CNY" {
+		t.Fatalf("me quota %v", info)
+	}
 }
 
 func normalizeMust(email string) string {

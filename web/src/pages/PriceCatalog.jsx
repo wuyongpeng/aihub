@@ -27,7 +27,7 @@ export default function PriceCatalog() {
       <div className="page-head">
         <div>
           <h1>价格目录</h1>
-          <p>主流厂商的公开模型定价。文本模型按每百万 token 计，语音模型按音频时长或字符数计，见每行的计费单位。添加模型时如果上游没有返回报价，会用这里的单价作为成本参考。更新于 {catalog?.updated_at || "—"}，不是实时价格。</p>
+          <p>主流厂商的公开模型定价，统一按人民币展示。美元报价按 1 美元 = 7.2 人民币换算。文本模型按每百万 token 计，语音模型按音频时长或字符数计，见每行的计费单位。添加模型时如果上游没有返回报价，会用这里的单价作为成本参考。更新于 {catalog?.updated_at || "—"}，不是实时价格。</p>
         </div>
         <Input allowClear placeholder="搜索模型或厂商" value={keyword} onChange={(e) => setKeyword(e.target.value)} style={{ width: 240 }} />
       </div>

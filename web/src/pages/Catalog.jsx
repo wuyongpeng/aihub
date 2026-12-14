@@ -15,8 +15,9 @@ const categoryLabel = Object.fromEntries(categories.filter((item) => item.value)
 
 function priceText(value, currency) {
   if (value === null || value === undefined || value === "") return "暂无数据";
-  const unit = currency || "";
-  return `${value} ${unit}`.trim();
+  const amount = Number(value);
+  const shown = Number.isNaN(amount) ? value : amount;
+  return `¥${shown}`;
 }
 
 function tokenState(token) {

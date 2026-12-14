@@ -112,7 +112,10 @@ function Shell() {
           {admin ? <NavGroup title="管理" items={adminItems} selected={selected} onSelect={nav} /> : null}
         </nav>
         <div className="sider-foot">
-          <span>{me.username}</span>
+          <span className="sider-user">
+            <span>{me.username}</span>
+            {me.email ? <span className="sider-email">{me.email}</span> : null}
+          </span>
           <Button
             size="small"
             onClick={async () => {

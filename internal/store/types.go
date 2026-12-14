@@ -47,6 +47,8 @@ type Limits struct {
 	TPM         int
 	TPD         int
 	Concurrency int
+	DailySpend  float64
+	TotalSpend  float64
 }
 
 type Price struct {
@@ -100,12 +102,17 @@ type Account struct {
 	TPMLimit     int       `json:"tpm_limit"`
 	TPDLimit     int       `json:"tpd_limit"`
 	Concurrency  int       `json:"concurrency_limit"`
+	DailySpend   float64   `json:"daily_spend_limit"`
+	TotalSpend   float64   `json:"total_spend_limit"`
+	Email        string    `json:"email,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	TokenCount   int64     `json:"token_count"`
 	EndUserCount int64     `json:"end_user_count"`
 	Requests     int64     `json:"requests"`
 	TotalTokens  int64     `json:"total_tokens"`
 	Cost         float64   `json:"cost"`
+	SpentToday   float64   `json:"spent_today"`
+	SpentTotal   float64   `json:"spent_total"`
 }
 
 type Token struct {

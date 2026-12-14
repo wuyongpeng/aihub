@@ -25,6 +25,7 @@ security:
 # AIGW_SES_FROM_NAME、AIGW_SES_TEMPLATE_ID。
 # 验证码规则：AIGW_EMAIL_CODE_EXPIRE_MINUTES、AIGW_EMAIL_CODE_RATE_LIMIT_SECONDS、
 # AIGW_EMAIL_CODE_MAX_PER_HOUR、AIGW_EMAIL_CODE_MAX_ATTEMPTS。
+# 费用单位是人民币。美元售价按 1 美元 = 7.2 人民币换算。用户默认每天 0.5 元、总额 1 元。
 
 proxy:
   keepalive_interval: 15s

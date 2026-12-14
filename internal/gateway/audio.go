@@ -96,6 +96,13 @@ func (s *Server) handleAudioSpeech(w http.ResponseWriter, r *http.Request) {
 		s.fail(tw, &rec, "chat", apierr.Internal, "internal error", reqID)
 		return
 	}
+	if msg, spendErr := s.spendMessage(r.Context(), principal.UserID, limits); spendErr != nil {
+		s.fail(tw, &rec, "chat", apierr.Internal, "internal error", reqID)
+		return
+	} else if msg != "" {
+		s.fail(tw, &rec, "chat", apierr.RateLimitExceeded, msg, reqID)
+		return
+	}
 	if s.limiter != nil {
 		lease, err = s.limiter.Acquire(r.Context(), principal.UserID, ratelimit.Limits{
 			RPM: limits.RPM, TPM: limits.TPM, TPD: limits.TPD, Concurrency: limits.Concurrency,
@@ -227,6 +234,13 @@ func (s *Server) handleAudioTranscriptions(w http.ResponseWriter, r *http.Reques
 	limits, err := s.accountLimits(r.Context(), principal.UserID)
 	if err != nil {
 		s.fail(tw, &rec, "chat", apierr.Internal, "internal error", reqID)
+		return
+	}
+	if msg, spendErr := s.spendMessage(r.Context(), principal.UserID, limits); spendErr != nil {
+		s.fail(tw, &rec, "chat", apierr.Internal, "internal error", reqID)
+		return
+	} else if msg != "" {
+		s.fail(tw, &rec, "chat", apierr.RateLimitExceeded, msg, reqID)
 		return
 	}
 	if s.limiter != nil {

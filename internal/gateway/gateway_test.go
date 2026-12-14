@@ -421,6 +421,26 @@ func TestConsoleCallUsesGatewayPathWithoutAPIKey(t *testing.T) {
 	}
 }
 
+func TestSpendLimitRejectsCall(t *testing.T) {
+	mem := seed("http://127.0.0.1:1", 100, 2)
+	mem.PutAccount(store.Account{
+		ID: 1, Username: "user", Status: "active", RPMLimit: 100, TPMLimit: 100000, Concurrency: 2,
+		DailySpend: 0.5, TotalSpend: 1,
+	}, auth.HashKey("sk-test"))
+	cost := 0.5
+	userID := int64(1)
+	if err := mem.InsertUsage(context.Background(), []usage.Record{{UserID: &userID, Cost: &cost, CreatedAt: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	ts := serveMem(t, mem)
+	res := post(t, ts.URL+"/v1/chat/completions", "sk-test", `{"model":"eva-chat","messages":[{"role":"user","content":"hi"}]}`, nil)
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 429 || !strings.Contains(string(body), "今日费用额度已用完") {
+		t.Fatalf("%d %s", res.StatusCode, body)
+	}
+}
+
 func serveMem(t *testing.T, mem *store.Mem) *httptest.Server {
 	t.Helper()
 	gw := New(mem, nil, nil, &sink{}, pinger{}, nil, time.Hour, 0, 1<<20, false)
@@ -586,7 +606,6 @@ func TestSlowRequestBodyIsCutOff(t *testing.T) {
 		t.Fatalf("no 400 after body timeout: n=%d err=%v body=%q", n, err, buf[:n])
 	}
 }
-
 
 func get(t *testing.T, url string) *http.Response {
 	t.Helper()

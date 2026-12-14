@@ -94,9 +94,9 @@ paths:
         "200": {description: 已退出}
   /me:
     get:
-      summary: 当前管理员
+      summary: 当前登录用户
       responses:
-        "200": {description: 用户名}
+        "200": {description: 用户名、邮箱、角色，以及人民币费用额度、今日已用和累计已用}
   /cost-trend:
     get:
       summary: 费用趋势
@@ -153,12 +153,12 @@ paths:
     get:
       summary: 账号列表
       responses:
-        "200": {description: 账号、限流和计数}
+        "200": {description: 账号、邮箱、限流、人民币费用额度和计数}
   /accounts/{id}:
     parameters:
       - $ref: "#/components/parameters/ID"
     put:
-      summary: 更新账号状态和限流
+      summary: 更新账号状态、限流和人民币费用额度
       responses:
         "200": {description: 已更新}
   /tokens:

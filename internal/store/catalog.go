@@ -137,5 +137,12 @@ func (s *PG) CatalogPrice(ctx context.Context, modelID int64, at time.Time) (Cat
 		return CatalogPrice{}, err
 	}
 	p.OK = true
+	if p.Currency == "USD" {
+		p.Input, _ = ScaleUSD(p.Input, "USD")
+		p.Output, _ = ScaleUSD(p.Output, "USD")
+		p.Cached = ScaleUSDPtr(p.Cached, "USD")
+		p.Reasoning = ScaleUSDPtr(p.Reasoning, "USD")
+		p.Currency = "CNY"
+	}
 	return p, nil
 }

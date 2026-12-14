@@ -327,7 +327,7 @@ export default function Models() {
             } catch (e) { message.error(e.message); }
           }}
         >
-          <p className="hint">价格单位是每百万 token。打开时会带上最近一版价格，生效时间默认是现在，都可以直接改。</p>
+          <p className="hint">价格单位是人民币元 / 百万 token。打开时会带上最近一版价格，生效时间默认是现在，都可以直接改。</p>
           <div className="price-grid">
             <Form.Item name="input_price" label="输入价 / 百万 token" rules={[{ required: true, message: "填写输入价" }]}><InputNumber min={0} step={0.01} style={{ width: "100%" }} /></Form.Item>
             <Form.Item name="output_price" label="输出价 / 百万 token" rules={[{ required: true, message: "填写输出价" }]}><InputNumber min={0} step={0.01} style={{ width: "100%" }} /></Form.Item>

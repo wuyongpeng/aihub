@@ -23,7 +23,27 @@ func (a *API) priceCatalog(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeData(w, 200, c)
+	writeData(w, 200, catalogInCNY(c))
+}
+
+func catalogInCNY(src *catalog.Catalog) catalog.Catalog {
+	out := catalog.Catalog{UpdatedAt: src.UpdatedAt, Vendors: make([]catalog.Vendor, len(src.Vendors))}
+	for i, vendor := range src.Vendors {
+		out.Vendors[i] = vendor
+		if vendor.Currency != "USD" {
+			continue
+		}
+		out.Vendors[i].Currency = "CNY"
+		models := make([]catalog.ModelPrice, len(vendor.Models))
+		for j, model := range vendor.Models {
+			model.Input, _ = store.ScaleUSD(model.Input, "USD")
+			model.Output, _ = store.ScaleUSD(model.Output, "USD")
+			model.CachedInput = store.ScaleUSDPtr(model.CachedInput, "USD")
+			models[j] = model
+		}
+		out.Vendors[i].Models = models
+	}
+	return out
 }
 
 func (a *API) fetchProviderModels(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +121,15 @@ func (a *API) importModels(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ProviderID == 0 || len(req.Items) == 0 {
 		writeErr(w, 400, "provider_id and items are required")
 		return
+	}
+	for i := range req.Items {
+		if req.Items[i].Currency != "USD" {
+			continue
+		}
+		req.Items[i].InputCost = store.ScaleUSDPtr(req.Items[i].InputCost, "USD")
+		req.Items[i].CachedInput = store.ScaleUSDPtr(req.Items[i].CachedInput, "USD")
+		req.Items[i].OutputCost = store.ScaleUSDPtr(req.Items[i].OutputCost, "USD")
+		req.Items[i].Currency = "CNY"
 	}
 	results, err := a.store.ImportModels(r.Context(), req.ProviderID, req.ClientProtocols, req.Items)
 	if err != nil {
@@ -229,12 +258,23 @@ func fetchUpstreamModels(ctx context.Context, family, base, prefix, key, slug st
 		}
 		item.InputCost, item.OutputCost = upstreamPrices(row)
 		applyCatalog(&item, base)
+		scaleUpstreamCNY(&item)
 		items = append(items, item)
 	}
 	if items == nil {
 		items = []store.UpstreamModel{}
 	}
 	return items, false, nil
+}
+
+func scaleUpstreamCNY(item *store.UpstreamModel) {
+	if item.Currency != "USD" {
+		return
+	}
+	item.InputCost = store.ScaleUSDPtr(item.InputCost, "USD")
+	item.CachedInput = store.ScaleUSDPtr(item.CachedInput, "USD")
+	item.OutputCost = store.ScaleUSDPtr(item.OutputCost, "USD")
+	item.Currency = "CNY"
 }
 
 func upstreamPrices(row map[string]any) (*float64, *float64) {

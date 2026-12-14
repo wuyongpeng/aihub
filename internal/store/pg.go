@@ -248,32 +248,46 @@ func (s *PG) ListModels(ctx context.Context) ([]PublicModel, error) {
 
 func (s *PG) CurrentPrice(ctx context.Context, modelID int64, at time.Time) (Price, bool, error) {
 	var p Price
+	var currency string
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, input_price, output_price, cached_input_price, cache_write_price, reasoning_price
+		SELECT id, input_price, output_price, cached_input_price, cache_write_price, reasoning_price, COALESCE(currency, '')
 		FROM model_prices
 		WHERE model_id=$1 AND effective_at <= $2
 		  AND (effective_until IS NULL OR effective_until > $2)
 		ORDER BY effective_at DESC
 		LIMIT 1
-	`, modelID, at).Scan(&p.ID, &p.Input, &p.Output, &p.CachedInput, &p.CacheWrite, &p.Reasoning)
+	`, modelID, at).Scan(&p.ID, &p.Input, &p.Output, &p.CachedInput, &p.CacheWrite, &p.Reasoning, &currency)
 	if err == pgx.ErrNoRows {
 		return Price{}, false, nil
 	}
 	if err != nil {
 		return Price{}, false, err
 	}
+	p = priceInCNY(p, currency)
 	return p, true, nil
 }
 
 func (s *PG) Limits(ctx context.Context, userID int64) (Limits, error) {
 	var l Limits
 	err := s.pool.QueryRow(ctx, `
-		SELECT rpm_limit, tpm_limit, tpd_limit, concurrency_limit FROM admin_users WHERE id=$1
-	`, userID).Scan(&l.RPM, &l.TPM, &l.TPD, &l.Concurrency)
+		SELECT rpm_limit, tpm_limit, tpd_limit, concurrency_limit, daily_spend_limit, total_spend_limit FROM admin_users WHERE id=$1
+	`, userID).Scan(&l.RPM, &l.TPM, &l.TPD, &l.Concurrency, &l.DailySpend, &l.TotalSpend)
 	if err == pgx.ErrNoRows {
 		return Limits{}, ErrNotFound
 	}
 	return l, err
+}
+
+func (s *PG) Spend(ctx context.Context, userID int64) (float64, float64, error) {
+	var today, total float64
+	err := s.pool.QueryRow(ctx, `
+		SELECT
+			COALESCE(SUM(cost) FILTER (WHERE created_at >= date_trunc('day', now())), 0),
+			COALESCE(SUM(cost), 0)
+		FROM usage_records
+		WHERE user_id=$1
+	`, userID).Scan(&today, &total)
+	return today, total, err
 }
 
 func (s *PG) InsertUsage(ctx context.Context, rows []usage.Record) error {

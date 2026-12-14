@@ -148,7 +148,7 @@ export default function Playground() {
     ["转发", debug.status === "success" ? "上游已返回" : (debug.error_code || "失败"), debug.status === "success"],
     ["路由", debug.provider ? `${debug.provider} / ${debug.upstream_model || "—"}` : "没有打到上游", Boolean(debug.provider)],
     ["兜底", debug.retry_count ? `切换了 ${debug.retry_count} 次` : "没有切换上游", true],
-    ["计费", debug.cost === null || debug.cost === undefined ? "本次没有算出费用" : `$${Number(debug.cost).toFixed(6)}`, debug.cost !== null && debug.cost !== undefined],
+    ["计费", debug.cost === null || debug.cost === undefined ? "本次没有算出费用" : `¥${Number(debug.cost).toFixed(6)}`, debug.cost !== null && debug.cost !== undefined],
     ["透传", `${result.protocol} · HTTP ${result.http_status}`, result.http_status < 500],
   ] : [];
 

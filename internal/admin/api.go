@@ -191,7 +191,21 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	writeData(w, http.StatusOK, map[string]any{"id": id, "username": name, "role": role})
+	account, err := a.store.GetAccount(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	today, total, err := a.store.Spend(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeData(w, http.StatusOK, map[string]any{
+		"id": id, "username": name, "role": role, "email": account.Email,
+		"daily_spend_limit": account.DailySpend, "total_spend_limit": account.TotalSpend,
+		"spent_today": today, "spent_total": total, "currency": "CNY",
+	})
 }
 
 func (a *API) overview(w http.ResponseWriter, r *http.Request) {
@@ -219,6 +233,15 @@ func (a *API) listAccounts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	for i := range items {
+		today, total, spendErr := a.store.Spend(r.Context(), items[i].ID)
+		if spendErr != nil {
+			writeErr(w, 500, spendErr.Error())
+			return
+		}
+		items[i].SpentToday = today
+		items[i].SpentTotal = total
+	}
 	writeData(w, 200, map[string]any{"items": items})
 }
 
@@ -228,11 +251,13 @@ func (a *API) updateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Status      string `json:"status"`
-		RPMLimit    int    `json:"rpm_limit"`
-		TPMLimit    int    `json:"tpm_limit"`
-		TPDLimit    *int   `json:"tpd_limit"`
-		Concurrency int    `json:"concurrency_limit"`
+		Status      string   `json:"status"`
+		RPMLimit    int      `json:"rpm_limit"`
+		TPMLimit    int      `json:"tpm_limit"`
+		TPDLimit    *int     `json:"tpd_limit"`
+		Concurrency int      `json:"concurrency_limit"`
+		DailySpend  *float64 `json:"daily_spend_limit"`
+		TotalSpend  *float64 `json:"total_spend_limit"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, "invalid json")
@@ -259,8 +284,24 @@ func (a *API) updateAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		tpd = *req.TPDLimit
 	}
+	daily, total := before.DailySpend, before.TotalSpend
+	if req.DailySpend != nil {
+		if *req.DailySpend < 0 {
+			writeErr(w, 400, "limits must be zero or positive")
+			return
+		}
+		daily = *req.DailySpend
+	}
+	if req.TotalSpend != nil {
+		if *req.TotalSpend < 0 {
+			writeErr(w, 400, "limits must be zero or positive")
+			return
+		}
+		total = *req.TotalSpend
+	}
 	got, err := a.store.UpdateAccount(r.Context(), store.Account{
 		ID: id, Status: req.Status, RPMLimit: req.RPMLimit, TPMLimit: req.TPMLimit, TPDLimit: tpd, Concurrency: req.Concurrency,
+		DailySpend: daily, TotalSpend: total,
 	})
 	if err != nil {
 		a.audit(r, "account.update", "account", strconv.FormatInt(id, 10), "error", before, nil, err)
@@ -625,6 +666,14 @@ func (a *API) listModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	for i := range items {
+		items[i].InputCost = store.ScaleUSDPtr(items[i].InputCost, items[i].CostCurrency)
+		items[i].CachedInputCost = store.ScaleUSDPtr(items[i].CachedInputCost, items[i].CostCurrency)
+		items[i].OutputCost = store.ScaleUSDPtr(items[i].OutputCost, items[i].CostCurrency)
+		if items[i].CostCurrency == "USD" {
+			items[i].CostCurrency = "CNY"
+		}
+	}
 	writeData(w, 200, map[string]any{"items": items})
 }
 
@@ -704,6 +753,17 @@ func (a *API) listPrices(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	for i := range items {
+		if items[i].Currency != "USD" {
+			continue
+		}
+		items[i].InputPrice, _ = store.ScaleUSD(items[i].InputPrice, "USD")
+		items[i].OutputPrice, _ = store.ScaleUSD(items[i].OutputPrice, "USD")
+		items[i].CachedInputPrice = store.ScaleUSDPtr(items[i].CachedInputPrice, "USD")
+		items[i].CacheWritePrice = store.ScaleUSDPtr(items[i].CacheWritePrice, "USD")
+		items[i].ReasoningPrice = store.ScaleUSDPtr(items[i].ReasoningPrice, "USD")
+		items[i].Currency = "CNY"
+	}
 	writeData(w, 200, map[string]any{"items": items})
 }
 
@@ -732,6 +792,14 @@ func (a *API) addPrice(w http.ResponseWriter, r *http.Request) {
 		at = req.EffectiveAt
 	}
 	user, _ := r.Context().Value(userKey).(string)
+	if req.Currency == "USD" {
+		req.InputPrice, _ = store.ScaleUSD(req.InputPrice, "USD")
+		req.OutputPrice, _ = store.ScaleUSD(req.OutputPrice, "USD")
+		req.CachedInputPrice = store.ScaleUSDPtr(req.CachedInputPrice, "USD")
+		req.CacheWritePrice = store.ScaleUSDPtr(req.CacheWritePrice, "USD")
+		req.ReasoningPrice = store.ScaleUSDPtr(req.ReasoningPrice, "USD")
+	}
+	req.Currency = "CNY"
 	got, err := a.store.AddPrice(r.Context(), id, store.ModelPrice{
 		InputPrice: req.InputPrice, OutputPrice: req.OutputPrice,
 		CachedInputPrice: req.CachedInputPrice, CacheWritePrice: req.CacheWritePrice, ReasoningPrice: req.ReasoningPrice,
