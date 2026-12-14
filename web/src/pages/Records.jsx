@@ -3,7 +3,7 @@ import { Alert, Button, Descriptions, Drawer, Select, Space, Table } from "antd"
 import { api } from "../api";
 import { money, ms, num, when } from "../format";
 import { StatusTag } from "../ui";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import Waterfall from "../Waterfall";
 
 // 日志详情直接读取这次调用的 Trace，用瀑布图展示各阶段耗时。
@@ -32,16 +32,12 @@ function TraceWaterfall({ requestID }) {
   if (missing) return <p className="hint">这条调用没有保存调用过程。Trace 只保留 30 天，也可能是在关闭 Trace 的配置下产生的。</p>;
   if (!trace) return <p className="hint">正在读取调用过程…</p>;
   return (
-    <>
-      <Waterfall data={trace} baseline={baseline} />
-      <p className="hint" style={{ marginTop: 8 }}>
-        <Link to={"/trace/" + encodeURIComponent(requestID)}>打开完整的调用过程页</Link>，可以查看流式节奏、协议转换和请求正文。
-      </p>
-    </>
+    <Waterfall data={trace} baseline={baseline} />
   );
 }
 
 export default function Records({ bare = false }) {
+  const navigate = useNavigate();
   const [accounts, setAccounts] = useState([]);
   const [admin, setAdmin] = useState(false);
   const [models, setModels] = useState([]);
@@ -105,7 +101,10 @@ export default function Records({ bare = false }) {
           { title: "", render: (_, row) => <a onClick={async () => setDetail(await api(`/usage-records/${row.id}`))}>详情</a> },
         ]}
       />
-      <Drawer title={detail?.request_id} width={720} open={!!detail} onClose={() => setDetail(null)}>
+      <Drawer title={detail?.request_id} width={720} open={!!detail} onClose={() => setDetail(null)}
+        extra={detail?.request_id ? (
+          <Button type="primary" onClick={() => navigate("/trace/" + encodeURIComponent(detail.request_id))}>可观测详情</Button>
+        ) : null}>
         {detail ? (
           <>
           <TraceWaterfall requestID={detail.request_id} />
