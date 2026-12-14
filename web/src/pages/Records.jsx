@@ -3,6 +3,7 @@ import { Alert, Button, Descriptions, Drawer, Select, Space, Table } from "antd"
 import { api } from "../api";
 import { money, ms, num, when } from "../format";
 import { StatusTag } from "../ui";
+import { Link } from "react-router-dom";
 import Waterfall from "../Waterfall";
 
 // 日志详情直接读取这次调用的 Trace，用瀑布图展示各阶段耗时。
@@ -34,7 +35,7 @@ function TraceWaterfall({ requestID }) {
     <>
       <Waterfall data={trace} baseline={baseline} />
       <p className="hint" style={{ marginTop: 8 }}>
-        <a href={"/trace/" + encodeURIComponent(requestID)}>打开完整的调用过程页</a>，可以查看流式节奏、协议转换和请求正文。
+        <Link to={"/trace/" + encodeURIComponent(requestID)}>打开完整的调用过程页</Link>，可以查看流式节奏、协议转换和请求正文。
       </p>
     </>
   );
