@@ -146,6 +146,14 @@ func (s *PG) ImportModels(ctx context.Context, providerID int64, protocols []str
 			res.Status = "exists"
 			res.Message = "已存在"
 			res.ID = existing
+			// 之前导入时目录里还没有报价的模型，重新导入时补上成本参考。
+			if (item.InputCost != nil || item.OutputCost != nil) && !s.hasUpstreamCost(ctx, existing) {
+				unit := item.CostUnit
+				if unit == "" {
+					unit = catalog.UnitTokens
+				}
+				_ = s.SaveUpstreamCost(ctx, existing, item.InputCost, item.CachedInput, item.OutputCost, item.Currency, unit, "catalog")
+			}
 			out = append(out, res)
 			continue
 		}
@@ -282,4 +290,55 @@ func bindModelIdentity(ctx context.Context, tx pgx.Tx, id int64, in ModelInput) 
 func (s *PG) HasSellingPrice(ctx context.Context, modelID int64) (bool, error) {
 	_, ok, err := s.CurrentPrice(ctx, modelID, time.Now())
 	return ok, err
+}
+
+func (s *PG) hasUpstreamCost(ctx context.Context, modelID int64) bool {
+	var one int
+	return s.pool.QueryRow(ctx, "SELECT 1 FROM model_upstream_costs WHERE model_id=$1", modelID).Scan(&one) == nil
+}
+
+// BackfillCatalogCosts 给还没有成本参考的模型补上价格目录里的报价。
+// 价格目录更新后，已导入的模型不会自动重新读取，这里在启动时补一次。
+func (s *PG) BackfillCatalogCosts(ctx context.Context) (int, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT ON (m.id) m.id, m.upstream_model, p.base_url
+		FROM models m
+		JOIN model_routes r ON r.model_id = m.id AND r.status = 'active'
+		JOIN providers p ON p.id = r.provider_id
+		LEFT JOIN model_upstream_costs c ON c.model_id = m.id
+		WHERE c.model_id IS NULL AND m.upstream_model <> ''
+		ORDER BY m.id, r.priority
+	`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	type pending struct {
+		id       int64
+		upstream string
+		base     string
+	}
+	var items []pending
+	for rows.Next() {
+		var it pending
+		if err := rows.Scan(&it.id, &it.upstream, &it.base); err != nil {
+			return 0, err
+		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, it := range items {
+		ref := catalog.MatchFor(it.upstream, it.base)
+		if ref == nil {
+			continue
+		}
+		if err := s.SaveUpstreamCost(ctx, it.id, &ref.Input, ref.CachedInput, &ref.Output, ref.Currency, ref.Unit, "catalog"); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,5 +93,90 @@ func TestImportModelsFillsCostFromCatalog(t *testing.T) {
 		if res.StatusCode != 200 || wrap.Data.UpdatedAt == "" || len(wrap.Data.Vendors) == 0 {
 			t.Fatalf("price-catalog: status %d body %+v", res.StatusCode, wrap.Data)
 		}
+	}
+}
+
+// 价格目录更新前导入的模型没有成本记录，启动时的回填要按供应商地址补上，语音模型带计费单位。
+func TestBackfillCatalogCosts(t *testing.T) {
+	ctx := context.Background()
+	box, err := cryptox.New("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg, err := store.NewPG(ctx, "postgres://aigw:aigw@127.0.0.1:5432/aigw?sslmode=disable", box)
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(pg.Close)
+	if err := pg.Ping(ctx); err != nil {
+		t.Skip(err)
+	}
+	if err := pg.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	stamp := strconv.FormatInt(time.Now().UnixNano(), 10)
+	name := "zz-backfill-" + stamp
+	secret := "backfill-" + stamp
+	api := New(pg, secret, "http://127.0.0.1:8080", "0.2.0", func(context.Context) error { return nil }, nil)
+	r := chi.NewRouter()
+	api.Routes(r)
+	ts := httptest.NewServer(r)
+	t.Cleanup(ts.Close)
+	adminCookie := sign(secret, 1, "admin", "admin", time.Now().Add(time.Hour))
+
+	provider := call(t, ts, adminCookie, http.MethodPost, "/providers", map[string]any{
+		"name": name, "base_url": "https://api.xiaomimimo.com", "path_prefix": "/v1", "upstream_key": "k", "status": "active",
+	})
+	providerID := int64(provider["id"].(float64))
+	t.Cleanup(func() {
+		_, _ = pg.Pool().Exec(context.Background(), "DELETE FROM models WHERE alias LIKE $1", name+"%")
+		_, _ = pg.Pool().Exec(context.Background(), "DELETE FROM providers WHERE id=$1", providerID)
+	})
+
+	// 模拟目录更新前导入的模型：只有模型和路由，没有成本记录。
+	for _, upstream := range []string{"mimo-v2.5-asr", "mimo-v2.5-tts", "mimo-unknown"} {
+		alias := name + "-" + upstream
+		if _, err := pg.Pool().Exec(ctx, `
+			WITH m AS (
+				INSERT INTO models (alias, public_id, provider_id, upstream_model, vendor, model_name, display_name, client_protocols, status)
+				VALUES ($1,$1,$2,$3,'xiaomi',$3,$1,'{rerank}','disabled') RETURNING id
+			)
+			INSERT INTO model_routes (model_id, provider_id, upstream_model, priority, status)
+			SELECT id, $2, $3, 10, 'active' FROM m
+		`, alias, providerID, upstream); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	n, err := pg.BackfillCatalogCosts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 2 {
+		t.Fatalf("backfilled %d, want at least 2", n)
+	}
+	if again, _ := pg.BackfillCatalogCosts(ctx); again != 0 {
+		t.Fatalf("second backfill changed %d rows", again)
+	}
+
+	models := call(t, ts, adminCookie, http.MethodGet, "/models", nil)["items"].([]any)
+	got := map[string]map[string]any{}
+	for _, raw := range models {
+		m := raw.(map[string]any)
+		if strings.HasPrefix(m["alias"].(string), name) {
+			got[m["upstream_model"].(string)] = m
+		}
+	}
+	asr := got["mimo-v2.5-asr"]
+	if asr == nil || asr["input_cost"] != 0.5 || asr["cost_unit"] != "per_hour" || asr["cost_currency"] != "CNY" {
+		t.Fatalf("asr cost %+v", asr)
+	}
+	tts := got["mimo-v2.5-tts"]
+	if tts == nil || tts["input_cost"] != 0.0 || tts["cost_source"] != "catalog" {
+		t.Fatalf("tts cost %+v", tts)
+	}
+	if unknown := got["mimo-unknown"]; unknown == nil || unknown["input_cost"] != nil {
+		t.Fatalf("unknown model should stay without cost: %+v", unknown)
 	}
 }
