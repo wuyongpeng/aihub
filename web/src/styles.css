@@ -52,6 +52,7 @@ body { overflow-x: auto; }
 .plaza-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .plaza-card { display: block; width: 100%; text-align: left; background: #fff; border: 1px solid #e4eae7; border-radius: 14px; padding: 14px; min-width: 0; cursor: pointer; font: inherit; color: inherit; }
 .plaza-card h3 { margin: 8px 0 4px; font-size: 15px; }
+.plaza-prices p { margin: 2px 0; }
 .plaza-mark { width: 36px; height: 36px; border-radius: 10px; background: #e7f3f1; color: #1f6f64; display: grid; place-items: center; font-weight: 700; overflow: hidden; }
 .plaza-mark img { width: 100%; height: 100%; object-fit: contain; }
 .plaza-group h2 { display: flex; align-items: center; gap: 8px; }

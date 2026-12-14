@@ -74,6 +74,11 @@ func main() {
 	} else if n > 0 {
 		log.Info("backfilled placeholder sell prices", "models", n)
 	}
+	if n, err := pg.BackfillCNYCatalogPrices(ctx); err != nil {
+		log.Warn("backfill cny catalog prices", "err", err)
+	} else if n > 0 {
+		log.Info("backfilled cny catalog prices", "rows", n)
+	}
 	if diffs, err := pg.ListModelMigrationDiffs(ctx); err != nil {
 		log.Error("model migration diffs", "err", err)
 	} else {

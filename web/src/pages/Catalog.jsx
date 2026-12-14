@@ -13,11 +13,21 @@ const categories = [
 ];
 const categoryLabel = Object.fromEntries(categories.filter((item) => item.value).map((item) => [item.value, item.label]));
 
-function priceText(value, currency) {
-  if (value === null || value === undefined || value === "") return "暂无数据";
+function priceText(value) {
+  if (value === null || value === undefined || value === "") return "";
   const amount = Number(value);
   const shown = Number.isNaN(amount) ? value : amount;
   return `¥${shown}`;
+}
+
+function PriceLines({ row }) {
+  return (
+    <div className="plaza-prices">
+      <p>输入（命中缓存） {priceText(row.cached_input_price)}</p>
+      <p>输入（未命中缓存） {priceText(row.input_price)}</p>
+      <p>输出 {priceText(row.output_price)}</p>
+    </div>
+  );
 }
 
 function tokenState(token) {
@@ -94,7 +104,7 @@ function ModelCard({ row, tokenID, onOpen }) {
       <Mark row={row} />
       <h3>{row.display_name}</h3>
       <p className="hint">{row.author || "未标注厂商"} · {row.public_id}</p>
-      <p>输入 {priceText(row.input_price, row.currency)} · 输出 {priceText(row.output_price, row.currency)}</p>
+      <PriceLines row={row} />
       <Tags row={row} tokenID={tokenID} />
     </button>
   );
@@ -115,7 +125,7 @@ export default function Catalog() {
   const [author, setAuthor] = useState();
   const [endpoint, setEndpoint] = useState();
   const [category, setCategory] = useState("");
-  const [view, setView] = useState("group");
+  const [view, setView] = useState("card");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState([]);
@@ -232,8 +242,8 @@ export default function Catalog() {
           </p>
         </div>
         <Radio.Group value={view} onChange={(e) => { setView(e.target.value); setPage(1); }} optionType="button" options={[
-          { label: "分组", value: "group" },
           { label: "卡片", value: "card" },
+          { label: "分组", value: "group" },
           { label: "列表", value: "list" },
         ]} />
       </div>
@@ -319,8 +329,9 @@ export default function Catalog() {
             { title: "厂商", dataIndex: "author", render: (value) => value || "未标注厂商" },
             { title: "类型", dataIndex: "category", render: (value) => categoryLabel[value] || "暂无数据" },
             { title: "状态", dataIndex: "status", render: (value) => (value === "available" ? "可用" : "停用") },
-            { title: "输入价格", render: (_, row) => priceText(row.input_price, row.currency) },
-            { title: "输出价格", render: (_, row) => priceText(row.output_price, row.currency) },
+            { title: "输入（命中缓存）", render: (_, row) => priceText(row.cached_input_price) },
+            { title: "输入（未命中缓存）", render: (_, row) => priceText(row.input_price) },
+            { title: "输出", render: (_, row) => priceText(row.output_price) },
             { title: "接口", render: (_, row) => (row.endpoints || []).map((name) => endpointLabel[name] || name).join("、") || "暂无数据" },
           ]}
         />
@@ -368,12 +379,12 @@ export default function Catalog() {
             </div>
             <div className="drawer-card">
               <h3>计费规则</h3>
-              <p>价格按每百万 token 计。输入 {priceText(detail.input_price, detail.currency)}，输出 {priceText(detail.output_price, detail.currency)}。</p>
-              {detail.cached_input_price !== undefined ? <p>缓存输入：{priceText(detail.cached_input_price, detail.currency)}</p> : null}
-              {detail.reasoning_price !== undefined ? <p>推理：{priceText(detail.reasoning_price, detail.currency)}</p> : null}
+              <p>价格按每百万 token 计。</p>
+              <PriceLines row={detail} />
+              {detail.reasoning_price !== undefined ? <p>推理：{priceText(detail.reasoning_price)}</p> : null}
               {(detail.provider_prices || []).length ? (detail.provider_prices || []).map((row) => (
                 <p key={row.provider}>
-                  {row.provider}：输入 {priceText(row.input_price, row.currency)}，输出 {priceText(row.output_price, row.currency)}。
+                  {row.provider}：输入 {priceText(row.input_price)}，输出 {priceText(row.output_price)}。
                   {row.requests ? ` 熔断${row.state_text || "正常"}（${row.circuit_state || "closed"}），近 24 小时错误率 ${Math.round((row.error_rate || 0) * 1000) / 10}%` : ` 熔断${row.state_text || "正常"}（${row.circuit_state || "closed"}），近 24 小时暂无调用`}
                   {row.avg_ttft_ms != null ? `，平均首包 ${Math.round(row.avg_ttft_ms)} 毫秒` : ""}
                 </p>

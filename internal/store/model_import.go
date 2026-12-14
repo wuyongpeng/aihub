@@ -432,3 +432,155 @@ func (s *PG) BackfillPlaceholderSellPrices(ctx context.Context) (int, error) {
 	}
 	return n, nil
 }
+
+func near(a, b float64) bool {
+	d := a - b
+	if d < 0 {
+		d = -d
+	}
+	return d < 1e-6
+}
+
+// BackfillCNYCatalogPrices 纠正被按美元汇率放大的人民币目录价。
+// 国内厂商报价本身是人民币，若售价或成本正好等于目录价乘 7.2，就改回目录里的人民币单价。
+func (s *PG) BackfillCNYCatalogPrices(ctx context.Context) (int, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT ON (m.id) m.id, m.upstream_model, p.base_url, price.id, price.input_price, price.output_price
+		FROM models m
+		JOIN model_routes r ON r.model_id = m.id AND r.status = 'active'
+		JOIN providers p ON p.id = r.provider_id
+		JOIN LATERAL (
+			SELECT id, input_price, output_price
+			FROM model_prices
+			WHERE model_id = m.id AND effective_at <= now()
+			  AND (effective_until IS NULL OR effective_until > now())
+			ORDER BY effective_at DESC
+			LIMIT 1
+		) price ON true
+		WHERE m.upstream_model <> ''
+		ORDER BY m.id, r.priority
+	`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	type pending struct {
+		modelID, priceID int64
+		upstream, base   string
+		input, output    float64
+	}
+	var items []pending
+	for rows.Next() {
+		var it pending
+		if err := rows.Scan(&it.modelID, &it.upstream, &it.base, &it.priceID, &it.input, &it.output); err != nil {
+			return 0, err
+		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	n := 0
+	now := time.Now()
+	for _, it := range items {
+		ref := catalog.MatchFor(it.upstream, it.base)
+		if ref == nil || ref.Currency != "CNY" {
+			continue
+		}
+		unit := ref.Unit
+		if unit == "" {
+			unit = catalog.UnitTokens
+		}
+		if unit != catalog.UnitTokens {
+			continue
+		}
+		if !near(it.input, ref.Input*DefaultUSDCNY) || !near(it.output, ref.Output*DefaultUSDCNY) {
+			continue
+		}
+		var cached *float64
+		if ref.CachedInput != nil {
+			v := *ref.CachedInput
+			cached = &v
+		}
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return n, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE model_prices SET effective_until=$2 WHERE id=$1`, it.priceID, now); err != nil {
+			_ = tx.Rollback(ctx)
+			return n, err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO model_prices (model_id, input_price, output_price, cached_input_price, currency, effective_at)
+			VALUES ($1,$2,$3,$4,'CNY',$5)
+		`, it.modelID, ref.Input, ref.Output, cached, now); err != nil {
+			_ = tx.Rollback(ctx)
+			return n, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return n, err
+		}
+		n++
+	}
+	costs, err := s.backfillCNYCatalogCosts(ctx)
+	if err != nil {
+		return n, err
+	}
+	return n + costs, nil
+}
+
+func (s *PG) backfillCNYCatalogCosts(ctx context.Context) (int, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT ON (m.id) m.id, m.upstream_model, p.base_url, c.input_cost, c.output_cost, COALESCE(c.currency, '')
+		FROM models m
+		JOIN model_routes r ON r.model_id = m.id AND r.status = 'active'
+		JOIN providers p ON p.id = r.provider_id
+		JOIN model_upstream_costs c ON c.model_id = m.id
+		WHERE m.upstream_model <> ''
+		ORDER BY m.id, r.priority
+	`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	type pending struct {
+		id            int64
+		upstream      string
+		base          string
+		input, output *float64
+		currency      string
+	}
+	var items []pending
+	for rows.Next() {
+		var it pending
+		if err := rows.Scan(&it.id, &it.upstream, &it.base, &it.input, &it.output, &it.currency); err != nil {
+			return 0, err
+		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, it := range items {
+		if it.input == nil || it.output == nil || it.currency != "CNY" {
+			continue
+		}
+		ref := catalog.MatchFor(it.upstream, it.base)
+		if ref == nil || ref.Currency != "CNY" {
+			continue
+		}
+		if !near(*it.input, ref.Input*DefaultUSDCNY) || !near(*it.output, ref.Output*DefaultUSDCNY) {
+			continue
+		}
+		unit := ref.Unit
+		if unit == "" {
+			unit = catalog.UnitTokens
+		}
+		if err := s.SaveUpstreamCost(ctx, it.id, &ref.Input, ref.CachedInput, &ref.Output, "CNY", unit, "catalog"); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}

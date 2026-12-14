@@ -97,6 +97,28 @@ func TestImportModelsFillsCostFromCatalog(t *testing.T) {
 			if vendor["currency"] != "CNY" {
 				t.Fatalf("price catalog currency %v", vendor["currency"])
 			}
+			models, _ := vendor["models"].([]any)
+			for _, rawModel := range models {
+				model, _ := rawModel.(map[string]any)
+				switch model["model"] {
+				case "mimo-v2.6-pro":
+					if model["input"] != 3.0 || model["output"] != 6.0 || model["cached_input"] != 0.025 {
+						t.Fatalf("mimo pro catalog price %+v", model)
+					}
+				case "mimo-v2.6-flash":
+					if model["input"] != 1.0 || model["output"] != 2.0 || model["cached_input"] != 0.02 {
+						t.Fatalf("mimo flash catalog price %+v", model)
+					}
+				case "doubao-seed-evolving":
+					if model["input"] != 6.0 || model["output"] != 30.0 || model["cached_input"] != 1.2 {
+						t.Fatalf("doubao evolving catalog price %+v", model)
+					}
+				case "deepseek-flash":
+					if model["input"] != 0.3*store.DefaultUSDCNY || model["output"] != 1.2*store.DefaultUSDCNY {
+						t.Fatalf("deepseek catalog price %+v", model)
+					}
+				}
+			}
 		}
 	}
 }
@@ -255,3 +277,78 @@ func TestPlaceholderSellPriceUsesCatalog(t *testing.T) {
 		t.Fatalf("second backfill %d %v", again, err)
 	}
 }
+
+func TestCNYCatalogPriceIsNotScaledAsUSD(t *testing.T) {
+	ctx := context.Background()
+	box, err := cryptox.New("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg, err := store.NewPG(ctx, "postgres://aigw:aigw@127.0.0.1:5432/aigw?sslmode=disable", box)
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(pg.Close)
+	if err := pg.Ping(ctx); err != nil {
+		t.Skip(err)
+	}
+	if err := pg.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stamp := strconv.FormatInt(time.Now().UnixNano(), 10)
+	name := "zz-cny-" + stamp
+	var providerID, modelID int64
+	if err := pg.Pool().QueryRow(ctx, `
+		INSERT INTO providers (name, slug, protocol_family, base_url, path_prefix, upstream_key_enc, status)
+		VALUES ($1, $1, 'openai', 'https://api.xiaomimimo.com', '/v1', '\x00', 'active')
+		RETURNING id
+	`, name).Scan(&providerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.Pool().QueryRow(ctx, `
+		INSERT INTO models (alias, public_id, provider_id, upstream_model, vendor, model_name, display_name, client_protocols, status)
+		VALUES ($1, $1, $2, 'mimo-v2.6-pro', 'xiaomi', 'mimo-v2.6-pro', $1, '{chat}', 'active')
+		RETURNING id
+	`, name, providerID).Scan(&modelID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.Pool().Exec(ctx, `
+		INSERT INTO model_routes (model_id, provider_id, upstream_model, priority, status)
+		VALUES ($1, $2, 'mimo-v2.6-pro', 10, 'active')
+	`, modelID, providerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.Pool().Exec(ctx, `
+		INSERT INTO model_prices (model_id, input_price, output_price, cached_input_price, currency, effective_at)
+		VALUES ($1, 21.6, 43.2, 0.18, 'CNY', now() - interval '1 hour')
+	`, modelID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.SaveUpstreamCost(ctx, modelID, ptr(21.6), ptr(0.18), ptr(43.2), "CNY", "per_million_tokens", "catalog"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pg.Pool().Exec(context.Background(), `DELETE FROM models WHERE id=$1`, modelID)
+		_, _ = pg.Pool().Exec(context.Background(), `DELETE FROM providers WHERE id=$1`, providerID)
+	})
+
+	n, err := pg.BackfillCNYCatalogPrices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 2 {
+		t.Fatalf("corrected %d", n)
+	}
+	price, ok, err := pg.CurrentPrice(ctx, modelID, time.Now())
+	if err != nil || !ok {
+		t.Fatalf("price ok=%v err=%v", ok, err)
+	}
+	if price.Input != 3 || price.Output != 6 || price.CachedInput == nil || *price.CachedInput != 0.025 {
+		t.Fatalf("sell price %+v", price)
+	}
+	if again, err := pg.BackfillCNYCatalogPrices(ctx); err != nil || again != 0 {
+		t.Fatalf("second backfill %d %v", again, err)
+	}
+}
+
+func ptr(v float64) *float64 { return &v }
