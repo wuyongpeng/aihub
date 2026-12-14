@@ -138,6 +138,36 @@
         }
       ],
       "host": "api.deepseek.com"
+    },
+    {
+      "id": "xiaomi-mimo",
+      "name": "小米 MiMo",
+      "host": "api.xiaomimimo.com",
+      "currency": "CNY",
+      "unit": "per_million_tokens",
+      "source": "https://mimo.mi.com/docs/price/pay-as-you-go",
+      "note": "国内实时推理价格，批量推理减半。海外账号按美元计价，未收录。",
+      "models": [
+        {
+          "model": "mimo-v2.6-pro",
+          "input": 3,
+          "cached_input": 0.025,
+          "output": 6
+        },
+        {
+          "model": "mimo-v2.6-flash",
+          "input": 1,
+          "cached_input": 0.02,
+          "output": 2
+        },
+        {
+          "model": "mimo-v2.6-pro-ultraspeed",
+          "input": 30,
+          "cached_input": 0.25,
+          "output": 60,
+          "note": "定制服务，需联系厂商开通"
+        }
+      ]
     }
   ]
 }

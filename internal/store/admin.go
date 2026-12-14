@@ -529,7 +529,7 @@ func (s *PG) ListAdminModels(ctx context.Context) ([]Model, error) {
 		SELECT m.id, m.alias, COALESCE(m.public_id, m.alias), m.provider_id, COALESCE(p.slug, ''),
 		       COALESCE(m.upstream_model, ''), COALESCE(m.vendor, ''), COALESCE(m.model_name, ''),
 		       COALESCE(NULLIF(m.display_name, ''), m.alias), m.client_protocols, m.status,
-		       c.input_cost, c.output_cost, c.cached_input_cost, c.currency, c.source,
+		       c.input_cost, c.output_cost, c.cached_input_cost, COALESCE(c.currency, ''), COALESCE(c.source, ''),
 		       EXISTS (SELECT 1 FROM model_migration_diffs d WHERE d.model_id = m.id)
 		FROM models m
 		LEFT JOIN providers p ON p.id = m.provider_id

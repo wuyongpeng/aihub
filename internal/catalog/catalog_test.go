@@ -14,6 +14,8 @@ func TestMatch(t *testing.T) {
 		{"Doubao-Seed-2.0-lite", "volcengine-ark", "doubao-seed-2.0-lite", 0.6},
 		{"volcengine/deepseek-v4-pro", "volcengine-ark", "deepseek-v4-pro", 9},
 		{"deepseek-v4-flash", "volcengine-ark", "deepseek-v4-flash", 3},
+		{"mimo-v2.6-pro", "xiaomi-mimo", "mimo-v2.6-pro", 3},
+		{"mimo-v2.6-flash", "xiaomi-mimo", "mimo-v2.6-flash", 1},
 		{"deepseek-chat", "", "", 0},
 		{"ep-20250101xxxxxx", "", "", 0},
 		{"", "", "", 0},

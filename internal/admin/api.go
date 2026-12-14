@@ -495,8 +495,18 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	in.BaseURL, in.PathPrefix = SplitProviderURL(in.BaseURL, in.PathPrefix)
 	if in.ProtocolFamily == "" {
+		requested := in.SupportedEndpoints
 		in.ProtocolFamily, in.SupportedEndpoints, in.PathPrefix = detectProviderProtocol(r.Context(), in.BaseURL, in.PathPrefix, in.UpstreamKey)
+		// 识别出的协议是 OpenAI 兼容时，保留厂商预设里声明的原生接口，例如 Responses 直通。
+		if len(requested) > 0 && in.ProtocolFamily == "openai" {
+			in.SupportedEndpoints = requested
+		}
 		in.SupportsResponses = false
+		for _, ep := range in.SupportedEndpoints {
+			if ep == "responses" {
+				in.SupportsResponses = true
+			}
+		}
 	} else if in.PathPrefix == "" {
 		in.PathPrefix = store.DefaultPathPrefix
 	}

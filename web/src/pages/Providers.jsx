@@ -248,6 +248,7 @@ export default function Providers() {
                 path_prefix: (v.path_prefix || "").trim(),
                 upstream_key: v.upstream_key,
                 protocol_family: ["openai", "anthropic"].includes(v.protocol_family) ? v.protocol_family : "",
+                supported_endpoints: v.supported_endpoints,
                 status: v.status || editing.status,
               };
               if (editing.id) await api(`/providers/${editing.id}`, { method: "PUT", body });
@@ -279,6 +280,7 @@ export default function Providers() {
                     base_url: preset.base_url,
                     path_prefix: preset.path_prefix,
                     protocol_family: preset.protocol_family || "",
+                    supported_endpoints: preset.supported_endpoints,
                   });
                   setTestResult(null);
                 }}
@@ -286,6 +288,7 @@ export default function Providers() {
             </Form.Item>
           ) : null}
           <Form.Item name="protocol_family" hidden><Input /></Form.Item>
+          <Form.Item name="supported_endpoints" hidden><Input /></Form.Item>
           <Form.Item name="name" label="名称" rules={[{ required: true, message: "填写供应商名称" }]}><Input placeholder="例如 豆包方舟" /></Form.Item>
           <Form.Item
             name="base_url"
