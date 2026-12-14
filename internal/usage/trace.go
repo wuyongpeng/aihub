@@ -83,6 +83,11 @@ func (b *TraceBuilder) End(id, result, code string) {
 	if b == nil {
 		return
 	}
+	// 阶段结束后不再改写。同一条路径可能在收尾时再次标记路由阶段，
+	// 那样会把耗时覆盖成整段请求的时间。
+	if _, done := b.stages[id]; done {
+		return
+	}
 	start, ok := b.started[id]
 	if !ok {
 		start = b.now()

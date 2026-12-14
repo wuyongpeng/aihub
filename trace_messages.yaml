@@ -6,9 +6,9 @@ nodes:
   limit: 限流检查
   route: 选择供应商
   connect: 连接上游
-  first_byte: 首包返回
+  first_byte: 等待首包
   stream: 流式输出
-  finish: 完成或失败
+  finish: 调用结束
 
 results:
   pass: 通过

@@ -512,6 +512,11 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			stages.Pass("route")
 			stages.Begin("connect")
 		},
+		// 连接建立后，等待响应头和首个正文的时间都算在首包里，这才是供应商排队和 prefill 的耗时。
+		OnConnected: func(bool) {
+			stages.Pass("connect")
+			stages.Begin("first_byte")
+		},
 		OnConnectEnd: func(ok bool, code string) {
 			if ok {
 				stages.Pass("connect")
@@ -519,6 +524,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 				return
 			}
 			stages.Fail("connect", code)
+			stages.Fail("first_byte", code)
 		},
 		OnFirstByte: func(ok bool, code string) {
 			if ok {
@@ -863,7 +869,6 @@ func hitRoute(routes []store.Route, out proxy.Output) *store.Route {
 	}
 	return nil
 }
-
 
 func updateConversion(conversion *usage.Conversion, protocol string, out proxy.Output) {
 	if conversion == nil {

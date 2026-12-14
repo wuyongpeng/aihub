@@ -19,7 +19,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
+	"sync"
 	"time"
 
 	"aihub/internal/apierr"
@@ -69,10 +71,12 @@ type Input struct {
 	ForwardMockHeaders bool
 	// 阶段回调只在内存里打点，不写库，也不读取正文。
 	OnConnectStart func()
-	OnConnectEnd   func(ok bool, code string)
-	OnFirstByte    func(ok bool, code string)
-	OnStreamEnd    func(ok bool, code string)
-	OnAttempt      func(AttemptTrace)
+	// OnConnected 在 TCP / TLS 连接建立完成时调用，reused 表示复用了已有连接。
+	OnConnected  func(reused bool)
+	OnConnectEnd func(ok bool, code string)
+	OnFirstByte  func(ok bool, code string)
+	OnStreamEnd  func(ok bool, code string)
+	OnAttempt    func(AttemptTrace)
 }
 
 // AttemptTrace 记录一次上游尝试的结果，不含请求或响应正文。
@@ -417,6 +421,14 @@ func (p *Proxy) attempt(in Input, plan Plan, stream bool) Output {
 
 	if in.OnConnectStart != nil {
 		in.OnConnectStart()
+	}
+	if in.OnConnected != nil {
+		var once sync.Once
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) {
+				once.Do(func() { in.OnConnected(info.Reused) })
+			},
+		}))
 	}
 	upstreamStarted := time.Now()
 	resp, err := p.client.Do(req)

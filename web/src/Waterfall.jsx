@@ -74,36 +74,37 @@ export function buildRows(data) {
   return rows;
 }
 
-// buildEvents 按时间逆序列出每个动作，并标记它属于瀑布图的哪一行，用来做联动高亮。
-export function buildEvents(data) {
-  const events = [];
-  (data.stages || []).filter((x) => x.result !== "skipped").forEach((x, i) => {
-    events.push({
-      key: "stage:" + x.id + ":" + i, label: x.name || x.id, start: Number(x.started_ms) || 0,
-      dur: Number(x.duration_ms) || 0, result: x.result, reason: x.reason, order: i,
-      group: GATEWAY_BEFORE_CONNECT.includes(x.id) ? "gateway" : x.id === "finish" ? "stage:stream" : "stage:" + x.id,
-    });
-  });
+// buildTree 按发生顺序把动作组织成树：整次调用 → 瀑布图的几段 → 段内的每一步。
+// 和 OpenTelemetry 的 trace / span 层级一致，父行的耗时覆盖子行。
+export function buildTree(data, rows) {
   const stages = (data.stages || []).filter((x) => x.result !== "skipped");
-  const connect = stages.find((x) => x.id === "connect");
-  const firstByte = stages.find((x) => x.id === "first_byte");
-  let cursor = connect ? (Number(connect.started_ms) || 0) : (firstByte ? Number(firstByte.started_ms) || 0 : 0);
-  (data.attempts || []).forEach((a, i) => {
-    const dur = Number(a.duration_ms) || 0;
-    events.push({
-      key: "attempt:" + i, label: "上游尝试 " + (i + 1) + (a.provider ? " · " + a.provider : ""),
-      start: cursor, dur, result: a.result, reason: a.reason, order: 100 + i, group: "stage:first_byte",
-    });
-    cursor += dur;
+  const startOf = (x) => Number(x.started_ms) || 0;
+  const byStart = (list) => [...list].sort((x, y) => startOf(x) - startOf(y));
+  const leaf = (x, group) => ({
+    key: "leaf:" + (x.key || x.id), label: x.label || x.name || x.id, start: startOf(x), dur: Number(x.duration_ms) || 0,
+    result: x.result, reason: x.reason, group,
   });
-  // 最新的动作排在最上面；同一时刻结束的按发生顺序倒序。
-  return events.sort((a, b) => (b.start + b.dur) - (a.start + a.dur) || b.order - a.order);
+  const children = {};
+  rows.forEach((row) => { children[row.key] = []; });
+  const gatewayIds = ["receive", "auth", "resolve", "limit", "route", "connect"];
+  children.gateway = byStart(stages.filter((x) => gatewayIds.includes(x.id)).map((x) => leaf(x, "gateway")));
+  const attempts = data.attempts || [];
+  const connect = stages.find((x) => x.id === "connect");
+  let cursor = connect ? startOf(connect) : 0;
+  children["stage:first_byte"] = attempts.map((a, i) => {
+    const item = { key: "attempt:" + i, label: "上游尝试 " + (i + 1) + (a.provider ? " · " + a.provider : ""), start: cursor, dur: Number(a.duration_ms) || 0, result: a.result, reason: a.reason, group: "stage:first_byte" };
+    cursor += item.dur;
+    return item;
+  });
+  const finish = stages.find((x) => x.id === "finish");
+  children["stage:stream"] = finish ? [leaf(finish, "stage:stream")] : [];
+  return [...rows].sort((x, y) => x.start - y.start).map((row) => ({ ...row, children: children[row.key] || [] }));
 }
 
 export default function Waterfall({ data, baseline }) {
   const [selected, setSelected] = useState(null);
   const rows = useMemo(() => buildRows(data), [data]);
-  const events = useMemo(() => buildEvents(data), [data]);
+  const tree = useMemo(() => buildTree(data, rows), [data, rows]);
   const total = Math.max(
     Number(data.usage?.duration_ms) || 0,
     ...rows.map((r) => r.start + r.dur),
@@ -189,17 +190,37 @@ export default function Waterfall({ data, baseline }) {
         <div className="wf-list-head">
           <span>动作</span><span>耗时</span><span>状态</span><span>开始</span>
         </div>
-        {events.map((ev) => {
-          const bad = ev.result === "fail";
-          const hl = selected && ev.group === selected;
+        <div className={"wf-list-row wf-root" + (!selected ? " wf-list-hl" : "")} onClick={() => setSelected(null)}>
+          <span className="wf-list-name">本次调用</span>
+          <span>{fmtTime(total)}</span>
+          <span className={failed ? "wf-fail-mark" : "wf-pass"}>{failed ? "失败" : "通过"}</span>
+          <span className="wf-list-start">0 {useSeconds ? "s" : "ms"}</span>
+        </div>
+        {tree.map((row) => {
+          const bad = row.result === "fail";
+          const hl = selected === row.key;
           return (
-            <div key={ev.key} className={"wf-list-row" + (hl ? " wf-list-hl" : "")}
-              onClick={() => setSelected(selected === ev.group ? null : ev.group)}>
-              <span className="wf-list-name" title={ev.label}>{ev.label}</span>
-              <span>{fmt(ev.dur)}</span>
-              <span className={bad ? "wf-fail-mark" : "wf-pass"}>{bad ? "失败" : "通过"}</span>
-              <span className="wf-list-start">{fmtTime(ev.start)}</span>
-            </div>
+            <React.Fragment key={row.key}>
+              <div className={"wf-list-row wf-group" + (hl ? " wf-list-hl" : "") + (bad ? " wf-bad" : "")}
+                onClick={() => setSelected(hl ? null : row.key)}>
+                <span className="wf-list-name" title={row.label}>{KIND[row.kind].label}</span>
+                <span>{fmt(row.dur)}</span>
+                <span className={bad ? "wf-fail-mark" : "wf-pass"}>{bad ? "失败" : "通过"}</span>
+                <span className="wf-list-start">{fmtTime(row.start)}</span>
+              </div>
+              {row.children.map((ev) => {
+                const evBad = ev.result === "fail";
+                return (
+                  <div key={ev.key} className={"wf-list-row wf-leaf" + (hl ? " wf-list-hl" : "")}
+                    onClick={() => setSelected(hl ? null : row.key)}>
+                    <span className="wf-list-name" title={ev.label}>└ {ev.label}</span>
+                    <span>{fmt(ev.dur)}</span>
+                    <span className={evBad ? "wf-fail-mark" : "wf-pass"}>{evBad ? "失败" : "通过"}</span>
+                    <span className="wf-list-start">{fmtTime(ev.start)}</span>
+                  </div>
+                );
+              })}
+            </React.Fragment>
           );
         })}
       </div>
