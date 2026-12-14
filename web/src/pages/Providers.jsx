@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { Alert, Button, Drawer, Form, Input, Popconfirm, Select, Space, Table, message } from "antd";
+import { Alert, Button, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Table, message } from "antd";
 import { api } from "../api";
 import { DrawerFooter, StatusTag, drawerWidth } from "../ui";
+import { presetFor, providerPresets } from "../providerPresets";
 
 const blank = { status: "active" };
 
@@ -20,6 +21,10 @@ export default function Providers() {
   const [listErr, setListErr] = useState("");
   const [listLoading, setListLoading] = useState(false);
   const [form] = Form.useForm();
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState(null);
+  const keyValue = Form.useWatch("upstream_key", form);
 
   const load = () => api("/providers").then((d) => setItems(d.items || [])).catch((e) => setErr(e.message));
   useEffect(() => { load(); }, []);
@@ -27,14 +32,43 @@ export default function Providers() {
   const rows = items.filter((row) => (view === "archived" ? row.status === "archived" : row.status !== "archived"));
 
   const open = (row) => {
-    const value = row ? { ...row, upstream_key: "" } : { ...blank };
+    const value = row
+      ? { ...row, path_prefix: row.path_prefix || "/v1", preset: presetFor(row), upstream_key: "" }
+      : { ...blank, preset: "custom", path_prefix: "" };
     setEditing(value);
+    setTestResult(null);
     form.setFieldsValue(value);
+  };
+
+  // 用表单里当前填写的地址、前缀和密钥做一次连通性测试，成功后把识别出的结果写回表单。
+  const runTest = async () => {
+    const v = await form.validateFields(["base_url", "upstream_key"]);
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const d = await api("/providers/test-upstream", {
+        method: "POST",
+        body: {
+          base_url: v.base_url.trim(),
+          path_prefix: (form.getFieldValue("path_prefix") || "").trim(),
+          upstream_key: v.upstream_key,
+          protocol_family: form.getFieldValue("protocol_family") || "",
+        },
+      });
+      setTestResult(d);
+      if (d.reachable) {
+        form.setFieldsValue({ base_url: d.base_url, path_prefix: d.path_prefix, protocol_family: d.protocol_family });
+      }
+    } catch (e) {
+      setTestResult({ ok: false, reachable: false, message: e.message, base_url: "", path_prefix: "", protocol_family: "", latency_ms: 0 });
+    } finally {
+      setTesting(false);
+    }
   };
 
   const saveStatus = async (row, status) => {
     try {
-      await api(`/providers/${row.id}`, { method: "PUT", body: { name: row.name, base_url: row.base_url, status } });
+      await api(`/providers/${row.id}`, { method: "PUT", body: { name: row.name, base_url: row.base_url, path_prefix: row.path_prefix, status } });
       load();
     } catch (e) { message.error(e.message); }
   };
@@ -60,7 +94,7 @@ export default function Providers() {
       <div className="page-head">
         <div>
           <h1>供应商</h1>
-          <p>新建时填写名称、连接地址和 API Key。停用后不再调用。归档会保留配置，需要时可以恢复为停用。</p>
+          <p>新建时先选厂商，地址和接口前缀会自动填写，也可以自定义地址。保存前可以在弹窗里测试连通性。停用后不再调用，归档会保留配置。</p>
         </div>
         <Button type="primary" onClick={() => open(null)}>新建</Button>
       </div>
@@ -85,6 +119,7 @@ export default function Providers() {
           { title: "协议", dataIndex: "protocol_family", width: 100, render: (v) => v || "—" },
           { title: "模型数", dataIndex: "model_count", width: 80 },
           { title: "地址", dataIndex: "base_url", ellipsis: true },
+          { title: "接口前缀", dataIndex: "path_prefix", width: 150, render: (v) => v || "/v1" },
           { title: "上游密钥", dataIndex: "upstream_key_masked", width: 120 },
           { title: "状态", dataIndex: "status", width: 90, render: (v) => <StatusTag value={v} /> },
           { title: "熔断", dataIndex: "circuit_state_text", width: 90, render: (v, row) => v || ({ closed: "正常", open: "熔断中", half_open: "试探中" }[row.circuit_state] || "正常") },
@@ -105,8 +140,8 @@ export default function Providers() {
                 <Button size="small" onClick={() => open(row)}>编辑</Button>
                 <Button size="small" onClick={async () => {
                   try {
-                    const d = await api(`/providers/${row.id}/test`, { method: "POST" });
-                    message.info(d.ok ? `可达 ${d.status_code}，${d.latency_ms} ms` : `不可达：${d.error}`);
+                    const d = await api(`/providers/${row.id}/test-upstream`, { method: "POST" });
+                    message.open({ type: d.ok ? "success" : (d.reachable ? "warning" : "error"), content: `${d.message}（${d.latency_ms} ms）`, duration: 6 });
                   } catch (e) { message.error(e.message); }
                 }}>测试</Button>
                 {row.status !== "archived" ? (
@@ -142,6 +177,7 @@ export default function Providers() {
             <dt>标识</dt><dd>{detail.slug || "—"}</dd>
             <dt>状态</dt><dd><StatusTag value={detail.status} /></dd>
             <dt>连接地址</dt><dd>{detail.base_url}</dd>
+            <dt>接口前缀</dt><dd>{detail.path_prefix || "/v1"}</dd>
             <dt>上游密钥</dt><dd>{detail.upstream_key_masked || "—"}</dd>
             <dt>协议</dt><dd>{detail.protocol_family || "—"}</dd>
             <dt>支持的接口</dt><dd>{(detail.supported_endpoints || []).join("，") || "—"}</dd>
@@ -153,32 +189,86 @@ export default function Providers() {
         ) : null}
       </Drawer>
 
-      <Drawer
+      <Modal
         title={editing?.id ? "编辑供应商" : "新建供应商"}
-        width={drawerWidth}
+        width={640}
         open={!!editing}
-        onClose={() => setEditing(null)}
+        onCancel={() => setEditing(null)}
         destroyOnClose
-        footer={<DrawerFooter onCancel={() => setEditing(null)} onOk={() => form.submit()} />}
+        okText="保存"
+        cancelText="取消"
+        confirmLoading={saving}
+        onOk={() => form.submit()}
       >
         <Form
           form={form}
           layout="vertical"
           initialValues={editing || blank}
           onFinish={async (v) => {
+            setSaving(true);
             try {
-              const body = { name: v.name, base_url: v.base_url, upstream_key: v.upstream_key, status: v.status || editing.status };
+              const body = {
+                name: v.name.trim(),
+                base_url: v.base_url.trim(),
+                path_prefix: (v.path_prefix || "").trim(),
+                upstream_key: v.upstream_key,
+                protocol_family: ["openai", "anthropic"].includes(v.protocol_family) ? v.protocol_family : "",
+                status: v.status || editing.status,
+              };
               if (editing.id) await api(`/providers/${editing.id}`, { method: "PUT", body });
               else await api("/providers", { method: "POST", body });
               setEditing(null);
               load();
-            } catch (e) { message.error(e.message); }
+            } catch (e) { message.error(e.message); } finally { setSaving(false); }
           }}
         >
-          <Form.Item name="name" label="名称" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="base_url" label="连接地址" rules={[{ required: true }]}><Input placeholder="https://api.example.com" /></Form.Item>
-          <Form.Item name="upstream_key" label={editing?.id ? "API Key（留空则保持原值）" : "API Key"} rules={editing?.id ? [] : [{ required: true }]}>
-            <Input.Password />
+          {!editing.id ? (
+            <Form.Item name="preset" label="厂商">
+              <Select
+                placeholder="先选厂商，地址和接口前缀会自动填写"
+                options={providerPresets.map((p) => ({
+                  value: p.key,
+                  label: (
+                    <Space size={8}>
+                      {p.logo ? <img src={p.logo} alt="" style={{ width: 16, height: 16, objectFit: "contain" }} /> : null}
+                      <span>{p.name}</span>
+                    </Space>
+                  ),
+                }))}
+                onChange={(key) => {
+                  const preset = providerPresets.find((p) => p.key === key) || providerPresets[providerPresets.length - 1];
+                  const current = form.getFieldValue("name");
+                  const nameWasPreset = providerPresets.some((p) => p.name === current);
+                  form.setFieldsValue({
+                    name: nameWasPreset || !current ? (preset.key === "custom" ? "" : preset.name) : current,
+                    base_url: preset.base_url,
+                    path_prefix: preset.path_prefix,
+                    protocol_family: preset.protocol_family || "",
+                  });
+                  setTestResult(null);
+                }}
+              />
+            </Form.Item>
+          ) : null}
+          <Form.Item name="protocol_family" hidden><Input /></Form.Item>
+          <Form.Item name="name" label="名称" rules={[{ required: true, message: "填写供应商名称" }]}><Input placeholder="例如 豆包方舟" /></Form.Item>
+          <Form.Item
+            name="base_url"
+            label="连接地址"
+            extra="填站点地址即可，也可以直接粘贴完整的接口地址，保存时会自动拆出接口前缀。"
+            rules={[{ required: true, message: "填写连接地址" }]}
+          >
+            <Input placeholder="https://ark.cn-beijing.volces.com" onChange={() => setTestResult(null)} />
+          </Form.Item>
+          <Form.Item
+            name="path_prefix"
+            label="接口前缀"
+            extra="OpenAI 兼容接口通常是 /v1。豆包方舟是 /api/v3，智谱是 /api/paas/v4，千帆是 /v2。留空按 /v1 处理。"
+          >
+            <Input placeholder="/v1" onChange={() => setTestResult(null)} />
+          </Form.Item>
+          <Form.Item name="upstream_key" label={editing?.id ? "API Key（留空则保持原值）" : "API Key"} rules={editing?.id ? [] : [{ required: true, message: "填写 API Key" }]}>
+            <Input.Password onChange={() => setTestResult(null)} />
           </Form.Item>
           {editing?.id ? (
             <Form.Item name="status" label="状态">
@@ -189,8 +279,32 @@ export default function Providers() {
               ]} />
             </Form.Item>
           ) : null}
+          <Form.Item label="连通性测试" extra="用上面填写的地址、前缀和密钥请求模型列表，不会保存任何内容。">
+            <Space direction="vertical" style={{ width: "100%" }}>
+              <Button loading={testing} onClick={runTest} disabled={!keyValue}>
+                测试连接
+              </Button>
+              {!keyValue ? <span className="hint">测试需要先填写 API Key，编辑时留空的密钥不会用于测试。</span> : null}
+              {testResult ? (
+                <Alert
+                  type={testResult.ok ? "success" : (testResult.reachable ? "warning" : "error")}
+                  showIcon
+                  message={testResult.message}
+                  description={
+                    <Space size={16} wrap>
+                      <span>{testResult.base_url}{testResult.path_prefix}</span>
+                      <span>协议 {testResult.protocol_family}</span>
+                      <span>{testResult.latency_ms} ms</span>
+                      {testResult.status_code ? <span>HTTP {testResult.status_code}</span> : null}
+                    </Space>
+                  }
+                />
+              ) : null}
+            </Space>
+          </Form.Item>
         </Form>
-      </Drawer>
+      </Modal>
+
 
       <Drawer
         title={listing ? `${listing.name} 的模型列表` : "模型列表"}

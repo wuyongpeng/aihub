@@ -211,6 +211,9 @@ paths:
         "200": {description: 密钥已掩码，超时单位为秒}
     post:
       summary: 创建供应商
+      description: |
+        base_url 是站点地址，path_prefix 是接口前缀，默认 /v1。豆包方舟是 /api/v3，智谱是 /api/paas/v4，千帆是 /v2。
+        base_url 填了完整接口地址或带路径时，保存前会自动拆出前缀。没填 protocol_family 时用密钥探测协议。
       responses:
         "201": {description: 已创建}
   /providers/{id}:
@@ -229,9 +232,26 @@ paths:
       - $ref: "#/components/parameters/ID"
     post:
       summary: 测试连接
-      description: 任何 HTTP 响应都算可达。失败不改变启用状态。
+      description: 对连接地址发 GET，任何 HTTP 响应都算可达。失败不改变启用状态。
       responses:
         "200": {description: 测试结果}
+  /providers/test-upstream:
+    post:
+      summary: 测试未保存的供应商配置
+      description: |
+        用表单里的 base_url、path_prefix 和 upstream_key 请求模型列表，不保存任何内容。
+        path_prefix 为空时依次尝试 /v1、/api/v3、/api/paas/v4、/v2 等常见前缀。
+        返回 ok、reachable、识别到的 base_url / path_prefix / protocol_family、状态码、延迟和模型数。
+      responses:
+        "200": {description: 测试结果}
+        "400": {description: 缺少地址或密钥, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /providers/{id}/test-upstream:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      summary: 用已保存的密钥测试供应商
+      responses:
+        "200": {description: 测试结果，字段同 /providers/test-upstream}
   /catalog/models:
     get:
       summary: 模型广场

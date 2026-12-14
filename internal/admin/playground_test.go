@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -271,5 +272,77 @@ func TestPlaygroundStreamFollowsGatewayStream(t *testing.T) {
 	}
 	if timing := done["timing"].(map[string]any); timing["deltas"] != 2 || timing["keepalives"] != 1 {
 		t.Fatalf("timing %+v", timing)
+	}
+}
+
+func TestSplitProviderURL(t *testing.T) {
+	cases := []struct{ base, prefix, wantBase, wantPrefix string }{
+		{"https://ark.cn-beijing.volces.com/api/v3/chat/completions", "", "https://ark.cn-beijing.volces.com", "/api/v3"},
+		{"https://ark.cn-beijing.volces.com/api/v3/models", "", "https://ark.cn-beijing.volces.com", "/api/v3"},
+		{"https://open.bigmodel.cn/api/paas/v4/", "", "https://open.bigmodel.cn", "/api/paas/v4"},
+		{"https://api.deepseek.com/v1", "", "https://api.deepseek.com", "/v1"},
+		{"https://api.example.com/", "", "https://api.example.com", "/v1"},
+		{"https://ark.cn-beijing.volces.com/api/v3", "/api/v3", "https://ark.cn-beijing.volces.com", "/api/v3"},
+		{"https://ark.cn-beijing.volces.com", "api/v3", "https://ark.cn-beijing.volces.com", "/api/v3"},
+		{"api.example.com", "", "https://api.example.com", "/v1"},
+	}
+	for _, c := range cases {
+		base, prefix := SplitProviderURL(c.base, c.prefix)
+		if base != c.wantBase || prefix != c.wantPrefix {
+			t.Fatalf("%q + %q = %q, %q; want %q, %q", c.base, c.prefix, base, prefix, c.wantBase, c.wantPrefix)
+		}
+	}
+}
+
+func fakeModelUpstream(t *testing.T, key string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v3/models" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+key {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"AuthenticationError"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"doubao-seed-1-6"},{"id":"ep-20250101"}]}`))
+	}))
+}
+
+func TestProbeUpstreamDetectsPrefixAndKey(t *testing.T) {
+	up := fakeModelUpstream(t, "good")
+	t.Cleanup(up.Close)
+	got := probeUpstream(context.Background(), up.URL, "", "good", "")
+	if !got.OK || got.PathPrefix != "/api/v3" || got.ProtocolFamily != "openai" || got.ModelCount != 2 {
+		t.Fatalf("probe %+v", got)
+	}
+	bad := probeUpstream(context.Background(), up.URL, "", "wrong", "")
+	if bad.OK || !bad.Reachable || bad.StatusCode != http.StatusUnauthorized || !strings.Contains(bad.Message, "密钥") {
+		t.Fatalf("bad key probe %+v", bad)
+	}
+	missing := probeUpstream(context.Background(), up.URL, "/v9", "good", "")
+	if missing.OK || !missing.Reachable || !strings.Contains(missing.Message, "手动添加") {
+		t.Fatalf("missing list probe %+v", missing)
+	}
+}
+
+func TestTestUpstreamAcceptsFullEndpointURL(t *testing.T) {
+	up := fakeModelUpstream(t, "good")
+	t.Cleanup(up.Close)
+	body, _ := json.Marshal(map[string]string{
+		"base_url": up.URL + "/api/v3/chat/completions", "upstream_key": "good",
+	})
+	rec := httptest.NewRecorder()
+	(&API{}).testUpstream(rec, httptest.NewRequest(http.MethodPost, "/admin/api/providers/test-upstream", bytes.NewReader(body)))
+	var wrap struct {
+		Data upstreamTestResult `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &wrap); err != nil {
+		t.Fatal(rec.Body.String())
+	}
+	got := wrap.Data
+	if rec.Code != 200 || !got.OK || got.BaseURL != up.URL || got.PathPrefix != "/api/v3" {
+		t.Fatalf("%d %+v", rec.Code, got)
 	}
 }

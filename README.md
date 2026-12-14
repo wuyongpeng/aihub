@@ -120,7 +120,7 @@ TPM 在请求前按正文长度估算预占（rune 数 / 4，至少 1）。请�
 - 管理员会话是 HMAC cookie `aigw_session`，没有服务端 session 表。
 - 停用的账号和吊销的令牌都表现为 `invalid_api_key`。
 - 终端用户或会话写入失败只记日志，调用继续。
-- `base_url` 可以带或不带 `/v1`，拼接时去掉重复的 `/v1`。
+- 接口路径由供应商的 `base_url` 和 `path_prefix` 拼成，前缀默认 `/v1`。豆包方舟是 `/api/v3`，智谱是 `/api/paas/v4`，千帆是 `/v2`。`base_url` 填完整接口地址（如 `.../api/v3/chat/completions`）或带路径的地址时，保存前会自动拆出前缀。控制台新建供应商可以先选厂商自动填写地址和前缀，并在弹窗里用填写的密钥测试连通性。
 - `http.Server` 的 `WriteTimeout` 保持 0，长流式连接由三种业务超时控制。`ReadHeaderTimeout` 是 10 秒。请求正文的读取时限是 `server.body_read_timeout`，默认 30 秒，慢速发送正文的连接会被断开。
 - `request_traces` 以 `request_id` 为主键。客户端传来的 ID 只能覆盖同一账号的记录，或认领还没有账号的失败记录，不能改写别的账号的调用链。
 - 限流参数缓存是 `ratelimit.config_cache_ttl`（默认 5 秒）。模型路由和价格缓存是 `catalog_cache_ttl`（默认 5 秒）。

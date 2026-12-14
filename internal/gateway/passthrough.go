@@ -10,6 +10,7 @@ import (
 
 	"aihub/internal/apierr"
 	"aihub/internal/auth"
+	"aihub/internal/proxy"
 	"aihub/internal/ratelimit"
 	"aihub/internal/store"
 	"aihub/internal/usage"
@@ -17,11 +18,11 @@ import (
 )
 
 func (s *Server) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
-	s.handlePassthrough(w, r, "embeddings", "/v1/embeddings")
+	s.handlePassthrough(w, r, "embeddings", "/embeddings")
 }
 
 func (s *Server) handleDecisions(w http.ResponseWriter, r *http.Request) {
-	s.handlePassthrough(w, r, "decisions", "/v1/decisions")
+	s.handlePassthrough(w, r, "decisions", "/decisions")
 }
 
 // handlePassthrough 非流式同协议转发（embeddings / decisions）。
@@ -178,9 +179,7 @@ func (s *Server) handlePassthrough(w http.ResponseWriter, r *http.Request, proto
 	stages.Pass("route")
 	stages.Begin("connect")
 
-	base := strings.TrimRight(rt.BaseURL, "/")
-	base = strings.TrimSuffix(base, "/v1")
-	target := base + upstreamPath
+	target := proxy.JoinURL(rt.BaseURL, rt.PathPrefix, upstreamPath)
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, target, strings.NewReader(string(rewriteModel(body, rt.UpstreamModel))))
 	if err != nil {
 		stages.Fail("connect", apierr.UpstreamError)

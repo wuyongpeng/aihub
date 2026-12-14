@@ -132,7 +132,7 @@ func (s *PG) ResolveModel(ctx context.Context, alias string) (*ResolvedModel, er
 func (s *PG) resolveModelLegacy(ctx context.Context, alias string) (*ResolvedModel, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT m.id, m.alias, m.client_protocols,
-		       r.id, r.provider_id, p.name, p.protocol_family, p.supports_responses, p.supported_endpoints, p.base_url, p.upstream_key_enc,
+		       r.id, r.provider_id, p.name, p.protocol_family, p.supports_responses, p.supported_endpoints, p.base_url, p.path_prefix, p.upstream_key_enc,
 		       r.upstream_model, r.priority, c.input_cost,
 		       p.timeout_first_byte_ms, p.timeout_idle_ms, p.timeout_total_ms
 		FROM models m
@@ -151,6 +151,7 @@ func (s *PG) resolveModelLegacy(ctx context.Context, alias string) (*ResolvedMod
 		var (
 			id, routeID, providerID int64
 			al, pname, family, base string
+			prefix                  string
 			upstream                string
 			protocols               []string
 			supports                bool
@@ -160,7 +161,7 @@ func (s *PG) resolveModelLegacy(ctx context.Context, alias string) (*ResolvedMod
 			cost                    *float64
 			fb, idle, total         int
 		)
-		if err := rows.Scan(&id, &al, &protocols, &routeID, &providerID, &pname, &family, &supports, &endpoints, &base, &enc, &upstream, &priority, &cost, &fb, &idle, &total); err != nil {
+		if err := rows.Scan(&id, &al, &protocols, &routeID, &providerID, &pname, &family, &supports, &endpoints, &base, &prefix, &enc, &upstream, &priority, &cost, &fb, &idle, &total); err != nil {
 			return nil, err
 		}
 		if out == nil {
@@ -189,6 +190,7 @@ func (s *PG) resolveModelLegacy(ctx context.Context, alias string) (*ResolvedMod
 			SupportsResponses:  supports,
 			SupportedEndpoints: endpoints,
 			BaseURL:            base,
+			PathPrefix:         prefix,
 			UpstreamKey:        key,
 			UpstreamModel:      upstream,
 			Priority:           priority,

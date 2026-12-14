@@ -404,6 +404,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			ProtocolFamily:    rt.ProtocolFamily,
 			SupportsResponses: rt.SupportsResponses,
 			BaseURL:           rt.BaseURL,
+			PathPrefix:        rt.PathPrefix,
 			UpstreamKey:       rt.UpstreamKey,
 			UpstreamModel:     rt.UpstreamModel,
 			FirstByteTimeout:  rt.FirstByte,

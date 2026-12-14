@@ -242,13 +242,13 @@ func (s *PG) boundRoute(ctx context.Context, hit modelHit) (*Route, error) {
 		cost            *float64
 	)
 	err := s.pool.QueryRow(ctx, `
-		SELECT p.id, p.name, p.protocol_family, p.supports_responses, p.supported_endpoints, p.base_url, p.upstream_key_enc,
+		SELECT p.id, p.name, p.protocol_family, p.supports_responses, p.supported_endpoints, p.base_url, p.path_prefix, p.upstream_key_enc,
 		       p.timeout_first_byte_ms, p.timeout_idle_ms, p.timeout_total_ms, c.input_cost
 		FROM providers p
 		LEFT JOIN model_upstream_costs c ON c.model_id=$2
 		WHERE p.id=$1 AND p.status='active'
 	`, *hit.ProviderID, hit.ID).Scan(
-		&route.ProviderID, &route.ProviderName, &route.ProtocolFamily, &supports, &endpoints, &route.BaseURL, &enc,
+		&route.ProviderID, &route.ProviderName, &route.ProtocolFamily, &supports, &endpoints, &route.BaseURL, &route.PathPrefix, &enc,
 		&fb, &idle, &total, &cost,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -290,7 +290,7 @@ func (s *PG) boundRoute(ctx context.Context, hit modelHit) (*Route, error) {
 
 func (s *PG) legacyRoutes(ctx context.Context, hit modelHit) ([]Route, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT r.id, r.provider_id, p.name, p.protocol_family, p.supports_responses, p.supported_endpoints, p.base_url, p.upstream_key_enc,
+		SELECT r.id, r.provider_id, p.name, p.protocol_family, p.supports_responses, p.supported_endpoints, p.base_url, p.path_prefix, p.upstream_key_enc,
 		       r.upstream_model, r.priority, c.input_cost,
 		       p.timeout_first_byte_ms, p.timeout_idle_ms, p.timeout_total_ms
 		FROM model_routes r
@@ -313,7 +313,7 @@ func (s *PG) legacyRoutes(ctx context.Context, hit modelHit) ([]Route, error) {
 			fb, idle, total int
 			cost            *float64
 		)
-		if err := rows.Scan(&route.ID, &route.ProviderID, &route.ProviderName, &route.ProtocolFamily, &supports, &endpoints, &route.BaseURL, &enc, &route.UpstreamModel, &route.Priority, &cost, &fb, &idle, &total); err != nil {
+		if err := rows.Scan(&route.ID, &route.ProviderID, &route.ProviderName, &route.ProtocolFamily, &supports, &endpoints, &route.BaseURL, &route.PathPrefix, &enc, &route.UpstreamModel, &route.Priority, &cost, &fb, &idle, &total); err != nil {
 			return nil, err
 		}
 		if len(endpoints) > 0 {

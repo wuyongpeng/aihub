@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"aihub/internal/proxy"
 	"aihub/internal/store"
 )
 
@@ -31,21 +33,20 @@ func (a *API) fetchProviderModels(w http.ResponseWriter, r *http.Request) {
 	if req.TimeoutMS > 60000 {
 		req.TimeoutMS = 60000
 	}
-	slug, family, base, key, status, err := a.store.ProviderUpstream(r.Context(), id)
+	slug, family, prefix, base, key, _, err := a.store.ProviderUpstream(r.Context(), id)
 	if err != nil {
 		writeStoreErr(w, err)
 		return
 	}
-	_ = status
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(req.TimeoutMS)*time.Millisecond)
 	defer cancel()
-	items, unsupported, fetchErr := fetchUpstreamModels(ctx, family, base, key, slug)
+	items, unsupported, fetchErr := fetchUpstreamModels(ctx, family, base, prefix, key, slug)
 	if fetchErr != nil || unsupported {
 		other := "anthropic"
 		if family == "anthropic" {
 			other = "openai"
 		}
-		altItems, altUnsupported, altErr := fetchUpstreamModels(ctx, other, base, key, slug)
+		altItems, altUnsupported, altErr := fetchUpstreamModels(ctx, other, base, prefix, key, slug)
 		if altErr == nil && !altUnsupported {
 			family = other
 			items, unsupported, fetchErr = altItems, false, nil
@@ -116,29 +117,65 @@ func (a *API) importModels(w http.ResponseWriter, r *http.Request) {
 	writeData(w, 200, map[string]any{"items": results, "summary": summary})
 }
 
-func fetchUpstreamModels(ctx context.Context, family, base, key, slug string) ([]store.UpstreamModel, bool, error) {
-	url := strings.TrimRight(base, "/") + "/v1/models"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// upstreamPrefixes 是自动识别接口前缀时依次尝试的候选，顺序按常见程度排列。
+var upstreamPrefixes = []string{"/v1", "/api/v3", "/api/paas/v4", "/v2", "/compatible-mode/v1", "/v1beta/openai"}
+
+// NormalizePathPrefix 把前缀规范成以 / 开头、不以 / 结尾的形式，空值用默认前缀。
+func NormalizePathPrefix(prefix string) string {
+	prefix = strings.TrimRight(strings.TrimSpace(prefix), "/")
+	if prefix == "" {
+		return store.DefaultPathPrefix
+	}
+	if !strings.HasPrefix(prefix, "/") {
+		prefix = "/" + prefix
+	}
+	return prefix
+}
+
+// SplitProviderURL 把连接地址拆成站点地址和接口前缀。
+// 没有指定前缀时，地址里的路径就是前缀；以 /chat/completions 或 /models 结尾的地址会先去掉这一段。
+// 指定了前缀且地址末尾就是它时，从地址里去掉，避免拼接时重复。
+func SplitProviderURL(base, prefix string) (string, string) {
+	base = strings.TrimSpace(base)
+	if base != "" && !strings.Contains(base, "://") {
+		base = "https://" + base
+	}
+	base = strings.TrimRight(base, "/")
+	if prefix != "" {
+		prefix = NormalizePathPrefix(prefix)
+		if strings.HasSuffix(base, prefix) {
+			base = strings.TrimRight(strings.TrimSuffix(base, prefix), "/")
+		}
+		return base, prefix
+	}
+	for _, suffix := range []string{"/chat/completions", "/models"} {
+		if strings.HasSuffix(base, suffix) {
+			base = strings.TrimRight(strings.TrimSuffix(base, suffix), "/")
+			break
+		}
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" {
+		return base, store.DefaultPathPrefix
+	}
+	path := strings.TrimRight(u.Path, "/")
+	origin := u.Scheme + "://" + u.Host
+	if path == "" {
+		return origin, store.DefaultPathPrefix
+	}
+	return origin, path
+}
+
+func fetchUpstreamModels(ctx context.Context, family, base, prefix, key, slug string) ([]store.UpstreamModel, bool, error) {
+	status, body, err := fetchModels(ctx, family, base, prefix, key)
 	if err != nil {
 		return nil, false, err
 	}
-	if family == "anthropic" {
-		req.Header.Set("x-api-key", key)
-		req.Header.Set("anthropic-version", "2023-06-01")
-	} else {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, false, err
-	}
-	defer res.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(res.Body, 2<<20))
-	if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusMethodNotAllowed {
+	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
 		return nil, true, nil
 	}
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, false, fmt.Errorf("上游返回 %d：%s", res.StatusCode, strings.TrimSpace(string(body)))
+	if status < 200 || status >= 300 {
+		return nil, false, fmt.Errorf("上游返回 %d：%s", status, snippet(body))
 	}
 	var payload struct {
 		Data []map[string]any `json:"data"`
@@ -207,4 +244,34 @@ func (a *API) modelMigrationDiffs(w http.ResponseWriter, r *http.Request) {
 		items = []store.MigrationDiff{}
 	}
 	writeData(w, 200, map[string]any{"items": items})
+}
+
+// fetchModels 请求 {地址}{前缀}/models，返回状态码和原始正文，供识别和连通性测试共用。
+func fetchModels(ctx context.Context, family, base, prefix, key string) (int, []byte, error) {
+	target := proxy.JoinURL(base, prefix, "/models")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	if family == "anthropic" {
+		req.Header.Set("x-api-key", key)
+		req.Header.Set("anthropic-version", "2023-06-01")
+	} else {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 2<<20))
+	return res.StatusCode, body, nil
+}
+
+func snippet(body []byte) string {
+	s := strings.Join(strings.Fields(string(body)), " ")
+	if len(s) > 200 {
+		return s[:200] + "…"
+	}
+	return s
 }

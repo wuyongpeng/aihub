@@ -375,7 +375,7 @@ func (s *PG) GetSession(ctx context.Context, id int64) (SessionRow, error) {
 
 func (s *PG) ListProviders(ctx context.Context) ([]Provider, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, slug, protocol_family, supports_responses, supported_endpoints, base_url, upstream_key_enc,
+		SELECT id, name, slug, protocol_family, supports_responses, supported_endpoints, base_url, path_prefix, upstream_key_enc,
 		       timeout_first_byte_ms, timeout_idle_ms, timeout_total_ms, status
 		FROM providers ORDER BY id
 	`)
@@ -419,9 +419,12 @@ func (s *PG) ListProviders(ctx context.Context) ([]Provider, error) {
 func scanProvider(box *cryptox.Box, row pgx.Row) (Provider, error) {
 	var p Provider
 	var enc []byte
-	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.ProtocolFamily, &p.SupportsResponses, &p.SupportedEndpoints, &p.BaseURL, &enc, &p.TimeoutFirstByteMs, &p.TimeoutIdleMs, &p.TimeoutTotalMs, &p.Status)
+	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.ProtocolFamily, &p.SupportsResponses, &p.SupportedEndpoints, &p.BaseURL, &p.PathPrefix, &enc, &p.TimeoutFirstByteMs, &p.TimeoutIdleMs, &p.TimeoutTotalMs, &p.Status)
 	if err != nil {
 		return Provider{}, err
+	}
+	if p.PathPrefix == "" {
+		p.PathPrefix = DefaultPathPrefix
 	}
 	plain := ""
 	if box != nil && len(enc) > 0 {
@@ -449,12 +452,12 @@ func (s *PG) CreateProvider(ctx context.Context, in ProviderInput) (Provider, er
 		in.Status = "active"
 	}
 	p, err := scanProvider(s.box, s.pool.QueryRow(ctx, `
-		INSERT INTO providers (name, slug, protocol_family, supports_responses, supported_endpoints, base_url, upstream_key_enc,
+		INSERT INTO providers (name, slug, protocol_family, supports_responses, supported_endpoints, base_url, path_prefix, upstream_key_enc,
 			timeout_first_byte_ms, timeout_idle_ms, timeout_total_ms, status)
-		VALUES ($1,$11,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-		RETURNING id, name, slug, protocol_family, supports_responses, supported_endpoints, base_url, upstream_key_enc,
+		VALUES ($1,$12,$2,$3,$4,$5,$7,$6,$8,$9,$10,$11)
+		RETURNING id, name, slug, protocol_family, supports_responses, supported_endpoints, base_url, path_prefix, upstream_key_enc,
 		          timeout_first_byte_ms, timeout_idle_ms, timeout_total_ms, status
-	`, in.Name, in.ProtocolFamily, in.SupportsResponses, in.SupportedEndpoints, in.BaseURL, enc, in.TimeoutFirstByteMs, in.TimeoutIdleMs, in.TimeoutTotalMs, in.Status, ProviderSlug(in.Name)))
+	`, in.Name, in.ProtocolFamily, in.SupportsResponses, in.SupportedEndpoints, in.BaseURL, enc, in.PathPrefix, in.TimeoutFirstByteMs, in.TimeoutIdleMs, in.TimeoutTotalMs, in.Status, ProviderSlug(in.Name)))
 	return p, err
 }
 
@@ -478,12 +481,12 @@ func (s *PG) UpdateProvider(ctx context.Context, id int64, in ProviderInput) (Pr
 	}
 	p, err := scanProvider(s.box, s.pool.QueryRow(ctx, `
 		UPDATE providers
-		SET name=$2, protocol_family=$3, supports_responses=$4, supported_endpoints=$5, base_url=$6, upstream_key_enc=$7,
-		    timeout_first_byte_ms=$8, timeout_idle_ms=$9, timeout_total_ms=$10, status=$11, updated_at=now()
+		SET name=$2, protocol_family=$3, supports_responses=$4, supported_endpoints=$5, base_url=$6, path_prefix=$8, upstream_key_enc=$7,
+		    timeout_first_byte_ms=$9, timeout_idle_ms=$10, timeout_total_ms=$11, status=$12, updated_at=now()
 		WHERE id=$1
-		RETURNING id, name, slug, protocol_family, supports_responses, supported_endpoints, base_url, upstream_key_enc,
+		RETURNING id, name, slug, protocol_family, supports_responses, supported_endpoints, base_url, path_prefix, upstream_key_enc,
 		          timeout_first_byte_ms, timeout_idle_ms, timeout_total_ms, status
-	`, id, in.Name, in.ProtocolFamily, in.SupportsResponses, in.SupportedEndpoints, in.BaseURL, enc, in.TimeoutFirstByteMs, in.TimeoutIdleMs, in.TimeoutTotalMs, in.Status))
+	`, id, in.Name, in.ProtocolFamily, in.SupportsResponses, in.SupportedEndpoints, in.BaseURL, enc, in.PathPrefix, in.TimeoutFirstByteMs, in.TimeoutIdleMs, in.TimeoutTotalMs, in.Status))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Provider{}, ErrNotFound
 	}

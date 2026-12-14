@@ -28,6 +28,7 @@ import (
 	"aihub/internal/protocol/convert"
 	"aihub/internal/protocol/messages"
 	"aihub/internal/protocol/responses"
+	"aihub/internal/store"
 )
 
 const (
@@ -46,6 +47,7 @@ type Route struct {
 	ProtocolFamily    string
 	SupportsResponses bool
 	BaseURL           string
+	PathPrefix        string
 	UpstreamKey       string
 	UpstreamModel     string
 	FirstByteTimeout  time.Duration
@@ -253,7 +255,7 @@ func (p *Proxy) Serve(in Input) Output {
 		out := p.attempt(in, plan, stream)
 		out.RetryCount = tried - 1
 		out.Provider = plan.Route.ProviderName
-	out.Mode = plan.Mode
+		out.Mode = plan.Mode
 		out.ProviderID = plan.Route.ProviderID
 		out.UpstreamModel = plan.Route.UpstreamModel
 		out.Stream = stream
@@ -384,7 +386,7 @@ func (p *Proxy) attempt(in Input, plan Plan, stream bool) Output {
 		return Output{ErrorCode: code, ErrorMessage: err.Error(), Stream: stream}
 	}
 	path := endpointPath(in.Protocol, plan.Mode)
-	url := joinURL(plan.Route.BaseURL, path)
+	url := joinURL(plan.Route.BaseURL, plan.Route.PathPrefix, path)
 	parent := in.Context
 	totalTimeout := plan.Route.TotalTimeout
 	if totalTimeout <= 0 {
@@ -501,28 +503,37 @@ func prepareBody(in Input, plan Plan) ([]byte, bool, error) {
 	}
 }
 
+// endpointPath 返回接口前缀之后的路径。前缀由供应商的 path_prefix 决定，不同厂商不一样。
 func endpointPath(protocol, mode string) string {
 	if mode == modeResponsesToChat {
-		return "/v1/chat/completions"
+		return "/chat/completions"
 	}
 	switch protocol {
 	case "chat":
-		return "/v1/chat/completions"
+		return "/chat/completions"
 	case "responses":
-		return "/v1/responses"
+		return "/responses"
 	case "messages":
-		return "/v1/messages"
+		return "/messages"
 	default:
 		return "/"
 	}
 }
 
-func joinURL(base, path string) string {
+// joinURL 把连接地址、接口前缀和路径拼起来。地址末尾已经带了前缀时不再重复拼。
+func joinURL(base, prefix, path string) string { return JoinURL(base, prefix, path) }
+
+// JoinURL 供其他转发路径复用。
+func JoinURL(base, prefix, path string) string {
 	base = strings.TrimRight(base, "/")
-	if strings.HasSuffix(base, "/v1") && strings.HasPrefix(path, "/v1/") {
-		return base + strings.TrimPrefix(path, "/v1")
+	prefix = strings.Trim(prefix, "/")
+	if prefix == "" {
+		prefix = strings.Trim(store.DefaultPathPrefix, "/")
 	}
-	return base + path
+	if strings.HasSuffix(base, "/"+prefix) {
+		return base + path
+	}
+	return base + "/" + prefix + path
 }
 
 func applyHeaders(req *http.Request, in Input, plan Plan) {

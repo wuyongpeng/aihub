@@ -542,3 +542,33 @@ func TestStreamRejectsNonSSEBodyAndFailsOver(t *testing.T) {
 	}
 }
 
+func TestJoinURLUsesProviderPrefix(t *testing.T) {
+	cases := []struct{ base, prefix, path, want string }{
+		{"https://ark.cn-beijing.volces.com", "/api/v3", "/chat/completions", "https://ark.cn-beijing.volces.com/api/v3/chat/completions"},
+		{"https://ark.cn-beijing.volces.com/api/v3", "/api/v3", "/chat/completions", "https://ark.cn-beijing.volces.com/api/v3/chat/completions"},
+		{"https://api.example.com/", "", "/chat/completions", "https://api.example.com/v1/chat/completions"},
+		{"https://api.example.com", "v2", "/models", "https://api.example.com/v2/models"},
+	}
+	for _, c := range cases {
+		if got := JoinURL(c.base, c.prefix, c.path); got != c.want {
+			t.Fatalf("%q + %q + %q = %q, want %q", c.base, c.prefix, c.path, got, c.want)
+		}
+	}
+}
+
+func TestStreamFollowsProviderPrefix(t *testing.T) {
+	var hit string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = r.URL.Path
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	t.Cleanup(up.Close)
+	rec := httptest.NewRecorder()
+	in := chatInput(t, up.URL, rec, `{"model":"alias","stream":true}`)
+	in.Routes[0].PathPrefix = "/api/v3"
+	out := New(nil, nil, time.Hour).Serve(in)
+	if out.ErrorCode != "" || hit != "/api/v3/chat/completions" {
+		t.Fatalf("hit %q out %+v", hit, out)
+	}
+}

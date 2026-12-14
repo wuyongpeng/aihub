@@ -90,6 +90,8 @@ func (a *API) Routes(r chi.Router) {
 		r.Get("/sessions/{id}/records", a.sessionRecords)
 		r.Get("/providers", a.listProviders)
 		r.Post("/providers", a.createProvider)
+		r.Post("/providers/test-upstream", a.testUpstream)
+		r.Post("/providers/{id}/test-upstream", a.testSavedUpstream)
 		r.Put("/providers/{id}", a.updateProvider)
 		r.Delete("/providers/{id}", a.deleteProvider)
 		r.Get("/catalog/models", a.catalogModels)
@@ -472,7 +474,7 @@ func (a *API) listProviders(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, map[string]any{
 			"id": item.ID, "name": item.Name, "slug": item.Slug, "protocol_family": item.ProtocolFamily,
-			"supports_responses": item.SupportsResponses, "base_url": item.BaseURL,
+			"supports_responses": item.SupportsResponses, "base_url": item.BaseURL, "path_prefix": item.PathPrefix,
 			"upstream_key_masked": item.UpstreamKeyMasked, "supported_endpoints": item.SupportedEndpoints,
 			"timeout_first_byte_s": item.TimeoutFirstByteS, "timeout_idle_s": item.TimeoutIdleS,
 			"timeout_total_s": item.TimeoutTotalS, "status": item.Status, "model_count": item.ModelCount,
@@ -490,9 +492,12 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "api key is required")
 		return
 	}
+	in.BaseURL, in.PathPrefix = SplitProviderURL(in.BaseURL, in.PathPrefix)
 	if in.ProtocolFamily == "" {
-		in.ProtocolFamily, in.SupportedEndpoints = detectProviderProtocol(r.Context(), in.BaseURL, in.UpstreamKey)
+		in.ProtocolFamily, in.SupportedEndpoints, in.PathPrefix = detectProviderProtocol(r.Context(), in.BaseURL, in.PathPrefix, in.UpstreamKey)
 		in.SupportsResponses = false
+	} else if in.PathPrefix == "" {
+		in.PathPrefix = store.DefaultPathPrefix
 	}
 	if in.TimeoutFirstByteMs == 0 {
 		in.TimeoutFirstByteMs = 30000
@@ -537,6 +542,10 @@ func (a *API) updateProvider(w http.ResponseWriter, r *http.Request) {
 	if in.ProtocolFamily == "" {
 		in.ProtocolFamily = current.ProtocolFamily
 	}
+	if in.PathPrefix == "" {
+		in.PathPrefix = current.PathPrefix
+	}
+	in.BaseURL, in.PathPrefix = SplitProviderURL(in.BaseURL, in.PathPrefix)
 	if len(in.SupportedEndpoints) == 0 {
 		in.SupportedEndpoints = current.SupportedEndpoints
 		in.SupportsResponses = current.SupportsResponses
@@ -818,6 +827,7 @@ func decodeProvider(w http.ResponseWriter, r *http.Request) (store.ProviderInput
 		SupportsResponses  bool     `json:"supports_responses"`
 		SupportedEndpoints []string `json:"supported_endpoints"`
 		BaseURL            string   `json:"base_url"`
+		PathPrefix         string   `json:"path_prefix"`
 		UpstreamKey        string   `json:"upstream_key"`
 		TimeoutFirstByteS  int      `json:"timeout_first_byte_s"`
 		TimeoutIdleS       int      `json:"timeout_idle_s"`
@@ -874,7 +884,7 @@ func decodeProvider(w http.ResponseWriter, r *http.Request) (store.ProviderInput
 	return store.ProviderInput{
 		Name: req.Name, ProtocolFamily: req.ProtocolFamily, SupportsResponses: req.SupportsResponses,
 		SupportedEndpoints: req.SupportedEndpoints,
-		BaseURL:            req.BaseURL, UpstreamKey: req.UpstreamKey,
+		BaseURL:            req.BaseURL, PathPrefix: req.PathPrefix, UpstreamKey: req.UpstreamKey,
 		TimeoutFirstByteMs: req.TimeoutFirstByteS * 1000, TimeoutIdleMs: req.TimeoutIdleS * 1000, TimeoutTotalMs: req.TimeoutTotalS * 1000,
 		Status: req.Status,
 	}, true
@@ -912,23 +922,30 @@ func (a *API) providerByID(ctx context.Context, id int64) (store.Provider, bool,
 	return store.Provider{}, false, nil
 }
 
-func detectProviderProtocol(ctx context.Context, base, key string) (string, []string) {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+// detectProviderProtocol 用密钥探测协议和接口前缀。prefix 为空时依次尝试常见前缀。
+func detectProviderProtocol(ctx context.Context, base, prefix, key string) (string, []string, string) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	prefixes := []string{prefix}
+	if prefix == "" {
+		prefixes = upstreamPrefixes
+	}
 	order := []string{"openai", "anthropic"}
 	if strings.Contains(strings.ToLower(base), "anthropic") {
 		order = []string{"anthropic", "openai"}
 	}
-	for _, family := range order {
-		_, unsupported, err := fetchUpstreamModels(ctx, family, base, key, "probe")
-		if err == nil && !unsupported {
-			if family == "anthropic" {
-				return family, []string{"messages"}
+	for _, candidate := range prefixes {
+		for _, family := range order {
+			_, unsupported, err := fetchUpstreamModels(ctx, family, base, candidate, key, "probe")
+			if err == nil && !unsupported {
+				if family == "anthropic" {
+					return family, []string{"messages"}, candidate
+				}
+				return family, []string{"chat"}, candidate
 			}
-			return family, []string{"chat"}
 		}
 	}
-	return "openai", []string{"chat"}
+	return "openai", []string{"chat"}, NormalizePathPrefix(prefix)
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {

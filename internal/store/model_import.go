@@ -47,21 +47,24 @@ type ImportResult struct {
 	ID            int64  `json:"id,omitempty"`
 }
 
-func (s *PG) ProviderUpstream(ctx context.Context, id int64) (slug, family, base, key, status string, err error) {
+func (s *PG) ProviderUpstream(ctx context.Context, id int64) (slug, family, prefix, base, key, status string, err error) {
 	var enc []byte
 	err = s.pool.QueryRow(ctx, `
-		SELECT slug, protocol_family, base_url, upstream_key_enc, status FROM providers WHERE id=$1
-	`, id).Scan(&slug, &family, &base, &enc, &status)
+		SELECT slug, protocol_family, path_prefix, base_url, upstream_key_enc, status FROM providers WHERE id=$1
+	`, id).Scan(&slug, &family, &prefix, &base, &enc, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", "", "", "", ErrNotFound
+		return "", "", "", "", "", "", ErrNotFound
 	}
 	if err != nil {
-		return "", "", "", "", "", err
+		return "", "", "", "", "", "", err
+	}
+	if prefix == "" {
+		prefix = DefaultPathPrefix
 	}
 	if s.box != nil && len(enc) > 0 {
 		key, err = s.box.Open(enc)
 	}
-	return slug, family, base, key, status, err
+	return slug, family, prefix, base, key, status, err
 }
 
 func (s *PG) SaveModelSnapshot(ctx context.Context, providerID int64, ok bool, reason string, items []UpstreamModel) error {
@@ -95,7 +98,7 @@ func (s *PG) MarkExisting(ctx context.Context, providerID int64, items []Upstrea
 }
 
 func (s *PG) ImportModels(ctx context.Context, providerID int64, protocols []string, items []ImportItem) ([]ImportResult, error) {
-	slug, _, _, _, status, err := s.ProviderUpstream(ctx, providerID)
+	slug, _, _, _, _, status, err := s.ProviderUpstream(ctx, providerID)
 	if err != nil {
 		return nil, err
 	}

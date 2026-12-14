@@ -64,6 +64,7 @@ type Route struct {
 	SupportsResponses  bool
 	SupportedEndpoints []string
 	BaseURL            string
+	PathPrefix         string
 	UpstreamKey        string
 	UpstreamModel      string
 	Priority           int
@@ -122,6 +123,9 @@ type Token struct {
 	Plaintext      string     `json:"plaintext,omitempty"`
 }
 
+// DefaultPathPrefix 是供应商没有配置接口前缀时使用的前缀。
+const DefaultPathPrefix = "/v1"
+
 type Provider struct {
 	ID                 int64    `json:"id"`
 	Name               string   `json:"name"`
@@ -129,6 +133,7 @@ type Provider struct {
 	ProtocolFamily     string   `json:"protocol_family"`
 	SupportsResponses  bool     `json:"supports_responses"`
 	BaseURL            string   `json:"base_url"`
+	PathPrefix         string   `json:"path_prefix"`
 	UpstreamKeyMasked  string   `json:"upstream_key_masked"`
 	SupportedEndpoints []string `json:"supported_endpoints"`
 	TimeoutFirstByteMs int      `json:"-"`
@@ -146,6 +151,7 @@ type ProviderInput struct {
 	ProtocolFamily     string
 	SupportsResponses  bool
 	BaseURL            string
+	PathPrefix         string
 	UpstreamKey        string
 	SupportedEndpoints []string
 	TimeoutFirstByteMs int
