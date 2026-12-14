@@ -241,6 +241,9 @@ func (p *Proxy) pipeStream(
 				gotFirst = true
 				out.HasUpstreamTTFT = true
 				out.UpstreamTTFT = now.Sub(upstreamStarted)
+				if in.OnFirstByteArrived != nil {
+					in.OnFirstByteArrived()
+				}
 				armIdle()
 			} else {
 				gaps = append(gaps, now.Sub(lastChunk))
@@ -601,6 +604,9 @@ func (p *Proxy) readBuffered(
 				gotFirst = true
 				out.HasUpstreamTTFT = true
 				out.UpstreamTTFT = now.Sub(upstreamStarted)
+				if in.OnFirstByteArrived != nil {
+					in.OnFirstByteArrived()
+				}
 				idleTimer.Reset(idleTimeout)
 				idleC = idleTimer.C
 			} else {

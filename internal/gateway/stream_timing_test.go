@@ -65,4 +65,17 @@ func TestStreamFirstByteAndAcceptHeader(t *testing.T) {
 	if split := splitLatency(rec); split.ReasoningMs < 150 {
 		t.Fatalf("reasoning split %d", split.ReasoningMs)
 	}
+	// 调用过程页的阶段拆分：等待首包在第一段到达时结束，流式输出占后面的时间。
+	var firstByte, streamStage time.Duration
+	for _, st := range rec.Trace.Stages {
+		if st.ID == "first_byte" {
+			firstByte = time.Duration(st.DurationMs) * time.Millisecond
+		}
+		if st.ID == "stream" {
+			streamStage = time.Duration(st.DurationMs) * time.Millisecond
+		}
+	}
+	if firstByte > 500*time.Millisecond || streamStage < 500*time.Millisecond {
+		t.Fatalf("stage split: first_byte %v stream %v", firstByte, streamStage)
+	}
 }

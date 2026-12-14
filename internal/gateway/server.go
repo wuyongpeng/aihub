@@ -526,15 +526,16 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, protocol string)
 			stages.Fail("connect", code)
 			stages.Fail("first_byte", code)
 		},
-		OnFirstByte: func(ok bool, code string) {
-			if ok {
-				stages.Pass("first_byte")
-				if stream {
-					stages.Begin("stream")
-				}
-				return
+		OnFirstByteArrived: func() {
+			stages.Pass("first_byte")
+			if stream {
+				stages.Begin("stream")
 			}
-			stages.Fail("first_byte", code)
+		},
+		OnFirstByte: func(ok bool, code string) {
+			if !ok {
+				stages.Fail("first_byte", code)
+			}
 		},
 		OnStreamEnd: func(ok bool, code string) {
 			if ok {
