@@ -43,4 +43,12 @@ func TestMatch(t *testing.T) {
 	if m := Match("mimo-v2.6-pro"); m == nil || m.Unit != UnitTokens {
 		t.Errorf("token unit: %+v", m)
 	}
+	flash := MatchFor("deepseek-flash", "https://api.deepseek.com")
+	if flash == nil || flash.Currency != "CNY" || flash.Input != 2 || flash.CachedInput == nil || *flash.CachedInput != 0.04 || flash.Output != 8 {
+		t.Errorf("deepseek flash: %+v", flash)
+	}
+	pro := MatchFor("deepseek-v4-pro", "https://api.deepseek.com")
+	if pro == nil || pro.Input != 9 || pro.CachedInput == nil || *pro.CachedInput != 0.3 || pro.Output != 27 {
+		t.Errorf("deepseek pro: %+v", pro)
+	}
 }

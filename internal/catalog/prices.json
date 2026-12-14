@@ -115,16 +115,16 @@
     {
       "id": "deepseek",
       "name": "DeepSeek",
-      "currency": "USD",
+      "currency": "CNY",
       "unit": "per_million_tokens",
-      "source": "https://api-docs.deepseek.com/quick_start/pricing",
-      "note": "高峰时段单价，空闲时段减半。旧名称 deepseek-v4-flash 按 deepseek-flash 计费。",
+      "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+      "note": "中文价格页的高峰时段单价，空闲时段减半。旧名称 deepseek-v4-flash 按 deepseek-flash 计费。",
       "models": [
         {
           "model": "deepseek-flash",
-          "input": 0.3,
-          "cached_input": 0.006,
-          "output": 1.2,
+          "input": 2,
+          "cached_input": 0.04,
+          "output": 8,
           "aliases": [
             "deepseek-v4-flash",
             "deepseek-v4-flash-vision-exp"
@@ -132,21 +132,21 @@
         },
         {
           "model": "deepseek-v4-pro",
-          "input": 1.32,
-          "cached_input": 0.044,
-          "output": 3.96
+          "input": 9,
+          "cached_input": 0.3,
+          "output": 27
         },
         {
           "model": "deepseek-tts",
           "unit": "per_10k_characters",
-          "input": 0.45,
-          "note": "官方标价，限时五折 0.225"
+          "input": 3,
+          "note": "官方标价，限时五折 1.5"
         },
         {
           "model": "deepseek-asr",
           "unit": "per_hour",
-          "input": 0.116,
-          "note": "按音频时长计费，限时五折 0.058"
+          "input": 0.78,
+          "note": "按音频时长计费，限时五折 0.39"
         }
       ],
       "host": "api.deepseek.com"

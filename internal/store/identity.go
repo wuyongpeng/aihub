@@ -38,8 +38,167 @@ func ProviderSlug(name string) string {
 	return out
 }
 
+// ProviderSlugFor 在名称里没有可用的拉丁字符时，按厂商地址给出稳定前缀。
+// 「豆包方舟（火山引擎）」不能收成字母，对外 ID 应是 doubao/模型名，而不是 provider/模型名。
+func ProviderSlugFor(name, baseURL string) string {
+	slug := ProviderSlug(name)
+	if slug != "provider" {
+		return slug
+	}
+	if host := slugFromHost(baseURL); host != "" {
+		return host
+	}
+	return slug
+}
+
+func slugFromHost(baseURL string) string {
+	host := strings.ToLower(strings.TrimSpace(baseURL))
+	if i := strings.Index(host, "://"); i >= 0 {
+		host = host[i+3:]
+	}
+	if i := strings.IndexAny(host, "/:"); i >= 0 {
+		host = host[:i]
+	}
+	switch host {
+	case "ark.cn-beijing.volces.com":
+		return "doubao"
+	case "dashscope.aliyuncs.com":
+		return "qwen"
+	case "qianfan.baidubce.com":
+		return "qianfan"
+	case "api.deepseek.com":
+		return "deepseek"
+	case "api.xiaomimimo.com":
+		return "mimo"
+	case "open.bigmodel.cn":
+		return "glm"
+	case "api.moonshot.cn":
+		return "kimi"
+	case "api.minimaxi.com":
+		return "minimax"
+	case "api.openai.com":
+		return "openai"
+	case "generativelanguage.googleapis.com":
+		return "gemini"
+	case "api.anthropic.com":
+		return "anthropic"
+	default:
+		return ""
+	}
+}
+
 func ValidSlug(slug string) bool {
 	return slugPattern.MatchString(slug) && !strings.Contains(slug, "/")
+}
+
+func (s *PG) availableSlug(ctx context.Context, base string, exceptID int64) string {
+	if base == "" {
+		base = "provider"
+	}
+	slug := base
+	for n := 2; n < 100; n++ {
+		var id int64
+		err := s.pool.QueryRow(ctx, `SELECT id FROM providers WHERE slug=$1`, slug).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && id == exceptID) {
+			return slug
+		}
+		slug = fmt.Sprintf("%s-%d", base, n)
+	}
+	return fmt.Sprintf("%s-%d", base, exceptID)
+}
+
+// BackfillProviderSlugs 把名称无法收成字母的供应商标识改成厂商前缀，并同步模型对外 ID。
+// 只改回退成 provider 或 provider-编号 的标识，已经有字母前缀的供应商保持原样。
+func (s *PG) BackfillProviderSlugs(ctx context.Context) (int, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, name, slug, base_url FROM providers ORDER BY id`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	type item struct {
+		id               int64
+		name, slug, base string
+	}
+	var items []item
+	for rows.Next() {
+		var it item
+		if err := rows.Scan(&it.id, &it.name, &it.slug, &it.base); err != nil {
+			return 0, err
+		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, it := range items {
+		if it.slug != "provider" && !strings.HasPrefix(it.slug, "provider-") {
+			continue
+		}
+		want := ProviderSlugFor(it.name, it.base)
+		if want == "" || want == "provider" || want == it.slug {
+			continue
+		}
+		want = s.availableSlug(ctx, want, it.id)
+		if want == it.slug {
+			continue
+		}
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return n, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE providers SET slug=$2, updated_at=now() WHERE id=$1`, it.id, want); err != nil {
+			_ = tx.Rollback(ctx)
+			return n, err
+		}
+		modelRows, err := tx.Query(ctx, `SELECT id, COALESCE(public_id, ''), COALESCE(alias, ''), COALESCE(display_name, ''), COALESCE(upstream_model, '') FROM models WHERE provider_id=$1`, it.id)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return n, err
+		}
+		type model struct {
+			id                                 int64
+			publicID, alias, display, upstream string
+		}
+		var models []model
+		for modelRows.Next() {
+			var m model
+			if err := modelRows.Scan(&m.id, &m.publicID, &m.alias, &m.display, &m.upstream); err != nil {
+				modelRows.Close()
+				_ = tx.Rollback(ctx)
+				return n, err
+			}
+			models = append(models, m)
+		}
+		modelRows.Close()
+		if err := modelRows.Err(); err != nil {
+			_ = tx.Rollback(ctx)
+			return n, err
+		}
+		for _, m := range models {
+			if m.upstream == "" {
+				continue
+			}
+			next := PublicID(want, m.upstream)
+			alias := m.alias
+			if alias == m.publicID || alias == "" {
+				alias = next
+			}
+			display := m.display
+			if display == m.publicID || display == "" {
+				display = next
+			}
+			if _, err := tx.Exec(ctx, `UPDATE models SET public_id=$2, alias=$3, display_name=$4 WHERE id=$1`, m.id, next, alias, display); err != nil {
+				_ = tx.Rollback(ctx)
+				return n, err
+			}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 // SplitUpstream 按第一个斜杠拆作者和模型名。没有斜杠时作者为空。

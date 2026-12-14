@@ -114,8 +114,12 @@ func TestImportModelsFillsCostFromCatalog(t *testing.T) {
 						t.Fatalf("doubao evolving catalog price %+v", model)
 					}
 				case "deepseek-flash":
-					if model["input"] != 0.3*store.DefaultUSDCNY || model["output"] != 1.2*store.DefaultUSDCNY {
+					if model["input"] != 2.0 || model["cached_input"] != 0.04 || model["output"] != 8.0 {
 						t.Fatalf("deepseek catalog price %+v", model)
+					}
+				case "deepseek-v4-pro":
+					if model["input"] != 9.0 || model["cached_input"] != 0.3 || model["output"] != 27.0 {
+						t.Fatalf("deepseek pro catalog price %+v", model)
 					}
 				}
 			}

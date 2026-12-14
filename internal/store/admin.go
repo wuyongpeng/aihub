@@ -457,7 +457,7 @@ func (s *PG) CreateProvider(ctx context.Context, in ProviderInput) (Provider, er
 		VALUES ($1,$12,$2,$3,$4,$5,$7,$6,$8,$9,$10,$11)
 		RETURNING id, name, slug, protocol_family, supports_responses, supported_endpoints, base_url, path_prefix, upstream_key_enc,
 		          timeout_first_byte_ms, timeout_idle_ms, timeout_total_ms, status
-	`, in.Name, in.ProtocolFamily, in.SupportsResponses, in.SupportedEndpoints, in.BaseURL, enc, in.PathPrefix, in.TimeoutFirstByteMs, in.TimeoutIdleMs, in.TimeoutTotalMs, in.Status, ProviderSlug(in.Name)))
+	`, in.Name, in.ProtocolFamily, in.SupportsResponses, in.SupportedEndpoints, in.BaseURL, enc, in.PathPrefix, in.TimeoutFirstByteMs, in.TimeoutIdleMs, in.TimeoutTotalMs, in.Status, s.availableSlug(ctx, ProviderSlugFor(in.Name, in.BaseURL), 0)))
 	return p, err
 }
 

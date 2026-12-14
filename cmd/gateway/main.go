@@ -64,6 +64,11 @@ func main() {
 		log.Error("migrate", "err", err)
 		os.Exit(1)
 	}
+	if n, err := pg.BackfillProviderSlugs(ctx); err != nil {
+		log.Warn("backfill provider slugs", "err", err)
+	} else if n > 0 {
+		log.Info("backfilled provider slugs", "providers", n)
+	}
 	if n, err := pg.BackfillCatalogCosts(ctx); err != nil {
 		log.Warn("backfill catalog costs", "err", err)
 	} else if n > 0 {
