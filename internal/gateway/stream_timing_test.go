@@ -13,9 +13,10 @@ import (
 // 上游每 200 毫秒发一段时，网关记录的首包应该接近第一段的到达时间，而不是整段结束的时间；
 // 流式请求发给上游的 Accept 要是 text/event-stream。
 func TestStreamFirstByteAndAcceptHeader(t *testing.T) {
-	var accept string
+	var accept, encoding string
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		accept = r.Header.Get("Accept")
+		encoding = r.Header.Get("Accept-Encoding")
 		w.Header().Set("Content-Type", "text/event-stream")
 		f := w.(http.Flusher)
 		for _, piece := range []string{"你", "好", "！"} {
@@ -43,6 +44,9 @@ func TestStreamFirstByteAndAcceptHeader(t *testing.T) {
 
 	if accept != "text/event-stream" {
 		t.Fatalf("upstream Accept %q", accept)
+	}
+	if encoding != "identity" {
+		t.Fatalf("upstream Accept-Encoding %q", encoding)
 	}
 	rec := sk.last()
 	if rec.UpstreamTTFTMs == nil || *rec.UpstreamTTFTMs > 500 {

@@ -556,6 +556,8 @@ func applyHeaders(req *http.Request, in Input, plan Plan, stream bool) {
 	// 流式请求声明接受 SSE。有的厂商会按 Accept 决定返回格式，固定发 application/json 会让它们攒成整段 JSON。
 	if stream {
 		req.Header.Set("Accept", "text/event-stream")
+		// 不接受压缩。压缩的 SSE 往往要凑够一块才能解压，会让流式变成最后一次性到达。
+		req.Header.Set("Accept-Encoding", "identity")
 	} else {
 		req.Header.Set("Accept", "application/json")
 	}
