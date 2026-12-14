@@ -60,7 +60,6 @@ export default function Trace() {
       .catch(() => setErr("没有找到这条调用记录。"));
   }, [requestID]);
 
-  const total = data?.usage?.duration_ms;
   return (
     <div className="page">
       <div className="page-head">
@@ -68,14 +67,6 @@ export default function Trace() {
           <h1>调用过程</h1>
           <p>请求 {requestID}。时间条按真实记录的开始时间排布，红色描边表示失败。</p>
         </div>
-        {data ? (
-          <div className="wf-summary">
-            <span>总时长 {total != null ? total + " 毫秒" : "—"}</span>
-            <span>状态 {data.status === "success" ? "成功" : "失败"}</span>
-            <span>输入 {data.usage?.input_tokens ?? "—"} / 输出 {data.usage?.output_tokens ?? "—"} Token</span>
-            {data.provider ? <span>供应商 {data.provider}</span> : null}
-          </div>
-        ) : null}
       </div>
       {err ? <Alert type="error" showIcon message={err} /> : null}
       {data ? (
