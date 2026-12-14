@@ -30,7 +30,6 @@ const userRegularItems = [
   { key: "/price-catalog", label: "价格目录" },
   { key: "/routing", label: "路由策略" },
   { key: "/logs", label: "请求日志" },
-  { key: "/sessions", label: "会话" },
 ];
 const adminRegularItems = [
   { key: "/", label: "概览" },
@@ -38,7 +37,6 @@ const adminRegularItems = [
   { key: "/catalog", label: "模型广场" },
   { key: "/price-catalog", label: "价格目录" },
   { key: "/logs", label: "请求日志" },
-  { key: "/sessions", label: "会话" },
 ];
 const adminItems = [
   { key: "/accounts", label: "用户" },

@@ -69,7 +69,10 @@ export default function Playground() {
   useEffect(() => {
     Promise.all([api("/me"), api("/models"), api("/tokens", { query: { page_size: 100, status: "active" } })])
       .then(([me, m, t]) => {
-        setModels((m.items || []).filter((row) => row.status === "active"));
+        const active = (m.items || []).filter((row) => row.status === "active");
+        setModels(active);
+        // 默认选中第一个可用模型。
+        if (active[0]) setModel(modelID(active[0]));
         // 只列出当前账号自己的令牌，管理员也一样。
         const items = (t.items || []).filter((row) => row.username === me.username);
         setTokens(items);
