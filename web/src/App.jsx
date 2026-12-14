@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, Outlet } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate, Outlet, useParams } from "react-router-dom";
 import { Button, Layout, Spin } from "antd";
 import { api } from "./api";
 import Login from "./pages/Login";
@@ -17,6 +17,7 @@ import Audit from "./pages/Audit";
 import Routing from "./pages/Routing";
 import Capabilities from "./pages/Capabilities";
 import ApiReference from "./pages/ApiReference";
+import DocCenter, { DocIntro } from "./pages/Docs";
 import PriceCatalog from "./pages/PriceCatalog";
 
 const { Sider, Content } = Layout;
@@ -26,8 +27,6 @@ const userRegularItems = [
   { key: "/", label: "概览" },
   { key: "/tokens", label: "令牌" },
   { key: "/catalog", label: "模型广场" },
-  { key: "/capabilities", label: "网关能力" },
-  { key: "/api-reference", label: "接口手册" },
   { key: "/price-catalog", label: "价格目录" },
   { key: "/routing", label: "路由策略" },
   { key: "/logs", label: "请求日志" },
@@ -37,8 +36,6 @@ const adminRegularItems = [
   { key: "/", label: "概览" },
   { key: "/tokens", label: "令牌" },
   { key: "/catalog", label: "模型广场" },
-  { key: "/capabilities", label: "网关能力" },
-  { key: "/api-reference", label: "接口手册" },
   { key: "/price-catalog", label: "价格目录" },
   { key: "/logs", label: "请求日志" },
   { key: "/sessions", label: "会话" },
@@ -74,6 +71,11 @@ function NavGroup({ title, items, selected, onSelect }) {
       ))}
     </div>
   );
+}
+
+function ApiRedirect() {
+  const { id } = useParams();
+  return <Navigate to={"/docs/api/" + (id || "chat")} replace />;
 }
 
 function Shell() {
@@ -125,6 +127,9 @@ function Shell() {
         </div>
       </Sider>
       <Layout className="main">
+        <header className="topbar">
+          <Link to="/docs" className="topbar-doc">文档</Link>
+        </header>
         <Content>
           <Outlet />
         </Content>
@@ -138,6 +143,12 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<Login />} />
+        <Route path="/docs" element={<DocCenter />}>
+          <Route index element={<DocIntro />} />
+          <Route path="api" element={<Navigate to="/docs/api/chat" replace />} />
+          <Route path="api/:id" element={<ApiReference />} />
+          <Route path="capabilities" element={<Capabilities />} />
+        </Route>
         <Route path="/" element={<Shell />}>
           <Route index element={<Overview />} />
           <Route path="playground" element={<Playground />} />

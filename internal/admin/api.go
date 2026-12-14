@@ -59,6 +59,7 @@ func (a *API) Routes(r chi.Router) {
 	r.Post("/login", a.login)
 	r.Post("/register", a.register)
 	r.Post("/logout", a.logout)
+	r.Get("/capabilities", a.capabilities)
 	r.Group(func(r chi.Router) {
 		r.Use(a.middleware)
 		r.Use(a.auditCalls)
@@ -68,7 +69,6 @@ func (a *API) Routes(r chi.Router) {
 		r.Get("/docs/*", a.docs)
 		r.Get("/me", a.me)
 		r.Get("/overview", a.overview)
-		r.Get("/capabilities", a.capabilities)
 		r.Get("/rate-limits", a.rateLimits)
 		r.Get("/traces/{request_id}", a.getTrace)
 		r.Get("/cost-trend", a.costTrend)
