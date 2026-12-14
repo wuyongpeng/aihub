@@ -3,8 +3,7 @@ import { Tooltip } from "antd";
 
 // 阶段类型到颜色的固定映射。改颜色只需要改这里。
 export const KIND = {
-  gateway: { color: "#878787", label: "网关处理", hint: "鉴权、限流、路由和协议转换都在网关内完成，通常只有几毫秒。这一段明显变长时，检查限流查询和目录缓存。" },
-  network: { color: "#B3B3B3", label: "连接上游", hint: "建立到供应商的连接，包含 DNS、TCP 和 TLS 握手。连接复用时接近 0；每次都重新握手说明连接没有复用。" },
+  gateway: { color: "#878787", label: "网关到供应商", hint: "从收到请求到和供应商建立连接：鉴权、限流、选择路由、协议转换，以及 DNS、TCP 和 TLS 握手。通常只有几十毫秒；每次都重新握手说明连接没有复用，网关内部处理变长时检查限流查询和目录缓存。" },
   ttft: { color: "#7F77DD", label: "等待首包", hint: "从请求发出到收到上游第一个字节，包含供应商排队和 prefill，这两部分网关分不开。有多次尝试时，这一段也包含失败和切换的时间。" },
   decode: { color: "#1D9E75", label: "流式输出", hint: "decode 阶段，时长约等于输出 token 数除以生成速度。包间延迟突然变大，通常是供应商限速或网络抖动。" },
   attempt: { color: "#D85A30", label: "上游尝试", hint: "网关向某个上游发起的一次请求。失败后会切换到下一个路由再试一次。" },
@@ -13,16 +12,17 @@ export const KIND = {
 const FAIL_COLOR = "#d4534a";
 const STAGE_KIND = {
   receive: "gateway", auth: "gateway", resolve: "gateway", limit: "gateway", route: "gateway",
-  finish: "gateway", connect: "network", first_byte: "ttft", stream: "decode",
+  finish: "gateway", connect: "gateway", first_byte: "ttft", stream: "decode",
 };
-const GATEWAY_BEFORE_CONNECT = ["receive", "auth", "resolve", "limit", "route"];
+// 这些阶段合起来就是“网关到供应商”这一段。
+const GATEWAY_BEFORE_CONNECT = ["receive", "auth", "resolve", "limit", "route", "connect"];
 
 function fmt(ms) {
   if (ms == null) return "—";
   return ms + " 毫秒";
 }
 
-// buildRows 把 Trace 的阶段归并成四段：网关处理、连接上游、等待首包、流式输出。
+// buildRows 把 Trace 的阶段归并成三段：网关到供应商、等待首包、流式输出。
 // 同一时刻开始、宽度接近零的网关子阶段合成一行，明细放在详情里。
 export function buildRows(data) {
   const stages = (data.stages || []).filter((s) => s.result !== "skipped");
@@ -34,7 +34,7 @@ export function buildRows(data) {
   const rows = [];
   if (gatewayStages.length) {
     rows.push({
-      key: "gateway", label: "网关处理", kind: "gateway", depth: 0,
+      key: "gateway", label: "网关到供应商", kind: "gateway", depth: 0,
       start: Math.min(...gatewayStages.map(startOf)),
       dur: Math.max(...gatewayStages.map(endOf)) - Math.min(...gatewayStages.map(startOf)),
       result: failedGateway ? "fail" : "pass",
@@ -53,7 +53,6 @@ export function buildRows(data) {
       reason: s.reason, advice: s.advice, provider: s.provider, upstreamModel: s.upstream_model,
     });
   };
-  pushStage(connect);
   pushStage(firstByte);
   if (firstByte) {
     // 只有一次尝试且成功时不单列，避免和“连接上游 / 等待首包”重复。
