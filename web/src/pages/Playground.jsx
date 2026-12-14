@@ -44,7 +44,7 @@ export default function Playground() {
   const [protocol, setProtocol] = useState("chat");
   const [model, setModel] = useState();
   const [tokenID, setTokenID] = useState();
-  const [stream, setStream] = useState(false);
+  const [stream, setStream] = useState(true);
   const [system, setSystem] = useState("");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -84,11 +84,11 @@ export default function Playground() {
         body: buildBody(protocol, model, stream, system, prompt.trim()),
       };
       if (stream) {
-        setLive({ text: "", deltas: 0, keepalives: 0, firstMs: null, lastGap: null, maxGap: 0 });
+        setLive({ text: "", reasoning: "", deltas: 0, keepalives: 0, firstMs: null, lastGap: null, maxGap: 0 });
         const data = await streamApi("/playground/stream", body, {
           onDelta: (d) => setLive((prev) => ({
             ...prev,
-            text: prev.text + d.text,
+            [d.kind === "reasoning" ? "reasoning" : "text"]: (d.kind === "reasoning" ? prev.reasoning : prev.text) + d.text,
             deltas: prev.deltas + 1,
             firstMs: prev.firstMs ?? d.t,
             lastGap: d.gap,
@@ -151,6 +151,7 @@ export default function Playground() {
             <span>流式</span>
             <Switch checked={stream} onChange={setStream} />
           </label>
+          {!stream ? <p className="hint" style={{ margin: "0 0 8px" }}>流式已关闭，回答会在模型生成结束后一次性显示。</p> : null}
           <label>系统提示</label>
           <Input.TextArea rows={3} value={system} onChange={(e) => setSystem(e.target.value)} placeholder="可选" />
           <label>用户内容</label>
@@ -160,6 +161,12 @@ export default function Playground() {
         <div>
           <div className="panel">
             <h3>模型输出</h3>
+            {live?.reasoning ? (
+              <details className="play-reasoning" open>
+                <summary>思考过程（模型输出，{live.reasoning.length} 字）</summary>
+                <div>{live.reasoning}</div>
+              </details>
+            ) : null}
             <div className={"play-output" + (busy && live ? " streaming" : "")}>
               {live ? (live.text || (busy ? "等待首段…" : "这次没有解析出文本，请看原始响应。")) : (result ? (result.text || "这次没有解析出文本，请看原始响应。") : "发送后，这里显示网关返回的文本。")}
             </div>

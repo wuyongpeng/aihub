@@ -219,12 +219,20 @@ func (s *playgroundStreamWriter) Write(b []byte) (int, error) {
 			continue
 		}
 		text := playgroundDelta(s.protocol, ev)
+		kind := ""
+		if text == "" {
+			// 思考模型会先持续输出思考过程，这段时间正文还是空的，也要实时显示。
+			text, kind = playgroundReasoningDelta(s.protocol, ev), "reasoning"
+		}
 		if text == "" {
 			continue
 		}
 		now := time.Now()
 		t := s.elapsed()
 		var gap int64
+		if kind == "" {
+			s.text.WriteString(text)
+		}
 		if !s.last.IsZero() {
 			gap = now.Sub(s.last).Milliseconds()
 			if gap > s.maxGapMs {
@@ -235,8 +243,7 @@ func (s *playgroundStreamWriter) Write(b []byte) (int, error) {
 		}
 		s.last = now
 		s.deltas++
-		s.text.WriteString(text)
-		s.emit("delta", map[string]any{"t": t, "gap": gap, "text": text})
+		s.emit("delta", map[string]any{"t": t, "gap": gap, "text": text, "kind": kind})
 	}
 	return len(b), nil
 }
@@ -275,6 +282,29 @@ func (s *playgroundStreamWriter) finish(base map[string]any) map[string]any {
 	}
 	s.emit("done", base)
 	return base
+}
+
+// playgroundReasoningDelta 从一个 SSE 事件里取出思考过程的增量，没有则返回空串。
+func playgroundReasoningDelta(protocol string, ev sse.Event) string {
+	if ev.Data == "" || ev.Data == "[DONE]" {
+		return ""
+	}
+	var payload map[string]any
+	if json.Unmarshal([]byte(ev.Data), &payload) != nil {
+		return ""
+	}
+	if protocol != "chat" {
+		return ""
+	}
+	choices, _ := payload["choices"].([]any)
+	for _, c := range choices {
+		choice, _ := c.(map[string]any)
+		delta, _ := choice["delta"].(map[string]any)
+		if s, ok := delta["reasoning_content"].(string); ok {
+			return s
+		}
+	}
+	return ""
 }
 
 // playgroundDelta 从一个 SSE 事件里取出正文增量。

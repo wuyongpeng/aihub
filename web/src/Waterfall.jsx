@@ -126,6 +126,7 @@ export default function Waterfall({ data, baseline }) {
         <span className={"wf-status " + (failed ? "bad" : "ok")}>
           {failed ? "失败" : "成功"}{failed && data.error_code ? "：" + data.error_code : ""}
         </span>
+        <span className={"wf-status " + (data.usage?.stream ? "ok" : "")}>{data.usage?.stream ? "流式" : "非流式"}</span>
         <span className="wf-head-meta">{data.usage?.input_tokens ?? "—"} 输入 / {data.usage?.output_tokens ?? "—"} 输出 Token</span>
       </div>
       <div className="wf-scroll">
