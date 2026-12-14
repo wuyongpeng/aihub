@@ -17,6 +17,7 @@ import (
 	"aihub/internal/config"
 	"aihub/internal/cryptox"
 	"aihub/internal/gateway"
+	"aihub/internal/mail"
 	"aihub/internal/ratelimit"
 	"aihub/internal/store"
 	"aihub/internal/usage"
@@ -102,6 +103,19 @@ func main() {
 	}, gw)
 	adm.SetObserve(lim, admLimits.RemainGreen, admLimits.RemainYellow, "trace_messages.yaml")
 	adm.SetBreaker(br)
+	adm.SetEmailLogin(rdb, cfg.Redis.Prefix, mail.NewSES(mail.SESConfig{
+		SecretID:   cfg.Email.SESSecretID,
+		SecretKey:  cfg.Email.SESSecretKey,
+		Region:     cfg.Email.SESRegion,
+		FromEmail:  cfg.Email.SESFromEmail,
+		FromName:   cfg.Email.SESFromName,
+		TemplateID: cfg.Email.SESTemplateID,
+	}), admin.EmailLoginConfig{
+		ExpireMinutes:    cfg.Email.CodeExpireMinutes,
+		RateLimitSeconds: cfg.Email.CodeRateLimitSeconds,
+		MaxPerHour:       cfg.Email.CodeMaxPerHour,
+		MaxAttempts:      cfg.Email.CodeMaxAttempts,
+	})
 
 	r := chi.NewRouter()
 	gw.Routes(r)

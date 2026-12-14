@@ -14,10 +14,12 @@ import (
 	"aihub/internal/auth"
 	"aihub/internal/breaker"
 	"aihub/internal/gateway"
+	mailer "aihub/internal/mail"
 	"aihub/internal/ratelimit"
 	"aihub/internal/store"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -38,6 +40,10 @@ type API struct {
 	remainYellow  float64
 	traceCopy     traceMessages
 	breaker       *breaker.Breaker
+	redis         *redis.Client
+	redisPrefix   string
+	sender        mailer.Sender
+	emailCfg      EmailLoginConfig
 }
 
 type traceCopyItem struct {
@@ -58,6 +64,9 @@ func New(st *store.PG, secret, publicBaseURL, ver string, pingRedis func(context
 func (a *API) Routes(r chi.Router) {
 	r.Post("/login", a.login)
 	r.Post("/register", a.register)
+	r.Post("/email/send-code", a.sendEmailCode)
+	r.Post("/email/login", a.emailLogin)
+	r.Post("/password/reset", a.resetPassword)
 	r.Post("/logout", a.logout)
 	r.Get("/capabilities", a.capabilities)
 	r.Group(func(r chi.Router) {
@@ -1018,6 +1027,12 @@ func writeErr(w http.ResponseWriter, status int, msg string) {
 		code = "not_found"
 	case http.StatusConflict:
 		code = "conflict"
+	case http.StatusTooManyRequests:
+		code = "rate_limited"
+	case http.StatusBadGateway:
+		code = "bad_gateway"
+	case http.StatusServiceUnavailable:
+		code = "unavailable"
 	case http.StatusInternalServerError:
 		code = "internal"
 	}

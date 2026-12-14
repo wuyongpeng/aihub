@@ -22,6 +22,21 @@ type Config struct {
 	CatalogCacheTTL time.Duration `yaml:"catalog_cache_ttl"`
 	Log             Log           `yaml:"log"`
 	Observability   Observability `yaml:"observability"`
+	Email           Email         `yaml:"-"`
+}
+
+// Email 是验证码登录和腾讯云邮件推送的配置。密钥只从环境变量读取。
+type Email struct {
+	SESSecretID          string
+	SESSecretKey         string
+	SESRegion            string
+	SESFromEmail         string
+	SESFromName          string
+	SESTemplateID        int
+	CodeExpireMinutes    int
+	CodeRateLimitSeconds int
+	CodeMaxPerHour       int
+	CodeMaxAttempts      int
 }
 
 type Server struct {
@@ -140,6 +155,14 @@ func Default() Config {
 		},
 		CatalogCacheTTL: 5 * time.Second,
 		Log:             Log{Level: "info", Format: "text"},
+		Email: Email{
+			SESRegion:            "ap-guangzhou",
+			SESFromName:          "TokenFlux",
+			CodeExpireMinutes:    5,
+			CodeRateLimitSeconds: 60,
+			CodeMaxPerHour:       10,
+			CodeMaxAttempts:      5,
+		},
 	}
 }
 
@@ -197,6 +220,60 @@ func applyEnv(cfg *Config) {
 	}
 	cfg.Security.MasterKey = os.Getenv("AIGW_MASTER_KEY")
 	cfg.Security.CookieSecret = os.Getenv("AIGW_COOKIE_SECRET")
+	cfg.Email.SESSecretID = os.Getenv("AIGW_SES_SECRET_ID")
+	cfg.Email.SESSecretKey = os.Getenv("AIGW_SES_SECRET_KEY")
+	if v := os.Getenv("AIGW_SES_REGION"); v != "" {
+		cfg.Email.SESRegion = v
+	}
+	if v := os.Getenv("AIGW_SES_FROM_EMAIL"); v != "" {
+		cfg.Email.SESFromEmail = v
+	}
+	if v := os.Getenv("AIGW_SES_FROM_NAME"); v != "" {
+		cfg.Email.SESFromName = v
+	}
+	if v := os.Getenv("AIGW_SES_TEMPLATE_ID"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			cfg.Email.SESTemplateID = n
+		}
+	}
+	if v := os.Getenv("AIGW_EMAIL_CODE_EXPIRE_MINUTES"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.Email.CodeExpireMinutes = n
+		}
+	}
+	if v := os.Getenv("AIGW_EMAIL_CODE_RATE_LIMIT_SECONDS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.Email.CodeRateLimitSeconds = n
+		}
+	}
+	if v := os.Getenv("AIGW_EMAIL_CODE_MAX_PER_HOUR"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.Email.CodeMaxPerHour = n
+		}
+	}
+	if v := os.Getenv("AIGW_EMAIL_CODE_MAX_ATTEMPTS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.Email.CodeMaxAttempts = n
+		}
+	}
+	if cfg.Email.SESRegion == "" {
+		cfg.Email.SESRegion = "ap-guangzhou"
+	}
+	if cfg.Email.SESFromName == "" {
+		cfg.Email.SESFromName = "TokenFlux"
+	}
+	if cfg.Email.CodeExpireMinutes <= 0 {
+		cfg.Email.CodeExpireMinutes = 5
+	}
+	if cfg.Email.CodeRateLimitSeconds <= 0 {
+		cfg.Email.CodeRateLimitSeconds = 60
+	}
+	if cfg.Email.CodeMaxPerHour <= 0 {
+		cfg.Email.CodeMaxPerHour = 10
+	}
+	if cfg.Email.CodeMaxAttempts <= 0 {
+		cfg.Email.CodeMaxAttempts = 5
+	}
 }
 
 func (c *Config) Validate() error {

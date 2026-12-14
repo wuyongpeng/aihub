@@ -20,6 +20,12 @@ redis:
 security:
   # 主密钥与 cookie 密钥只从环境变量读取：AIGW_MASTER_KEY、AIGW_COOKIE_SECRET。
 
+# 验证码登录的腾讯云邮件推送只从环境变量读取，不要把密钥写进本文件：
+# AIGW_SES_SECRET_ID、AIGW_SES_SECRET_KEY、AIGW_SES_REGION、AIGW_SES_FROM_EMAIL、
+# AIGW_SES_FROM_NAME、AIGW_SES_TEMPLATE_ID。
+# 验证码规则：AIGW_EMAIL_CODE_EXPIRE_MINUTES、AIGW_EMAIL_CODE_RATE_LIMIT_SECONDS、
+# AIGW_EMAIL_CODE_MAX_PER_HOUR、AIGW_EMAIL_CODE_MAX_ATTEMPTS。
+
 proxy:
   keepalive_interval: 15s
   default_first_byte_timeout: 30s

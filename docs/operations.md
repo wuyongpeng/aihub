@@ -28,6 +28,10 @@
 
 迁移在 `migrations/`，并复制到 `internal/store/migrations` 供进程嵌入。`001` 是初始结构，`002` 只加列和 `audit_logs`，不删除列，不改历史费用。`006` 去掉项目表：演示令牌、终端用户、会话和调用记录会删除，归属改到登录账号。已有库启动时会自动补未执行的迁移。空库重建用 `scripts/rebuild-db.sh`，它会删掉并重建数据库，先停掉网关。
 
+## 验证码登录
+
+验证码登录依赖 `AIGW_SES_SECRET_ID`、`AIGW_SES_SECRET_KEY`、`AIGW_SES_REGION`、`AIGW_SES_FROM_EMAIL`、`AIGW_SES_FROM_NAME` 和 `AIGW_SES_TEMPLATE_ID`。腾讯云 SES 需先验证发信域名，控制台模板的变量名是 `code`。未配置这些变量时，验证码登录不可用，用户名密码登录仍可用。
+
 ## 超时
 
 供应商超时在接口里用秒，库里用毫秒。每一项必须大于 0 且不超过 600 秒，不要求一项比另一项更大。连接测试对 Base URL 发 GET，任何 HTTP 响应都算可达，网络错误算失败，不修改启用状态。
