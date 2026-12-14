@@ -3,61 +3,40 @@ import { Alert, Button, Descriptions, Drawer, Select, Space, Table } from "antd"
 import { api } from "../api";
 import { money, ms, num, when } from "../format";
 import { StatusTag } from "../ui";
+import Waterfall from "../Waterfall";
 
-const FLOW = [
-  ["accept", "接收请求", "网关收到请求"],
-  ["auth", "校验令牌", "确认令牌有效且未过期"],
-  ["body", "读取请求", "解析 JSON 与是否流式"],
-  ["model", "解析模型", "确定对外模型与协议"],
-  ["limit", "限流", "检查 RPM、TPM 与并发"],
-  ["upstream", "调用上游", "按排序策略请求供应商"],
-  ["done", "返回结果", "写回客户端并记录用量"],
-];
+// 日志详情直接读取这次调用的 Trace，用瀑布图展示各阶段耗时。
+function TraceWaterfall({ requestID }) {
+  const [trace, setTrace] = useState(null);
+  const [baseline, setBaseline] = useState(null);
+  const [missing, setMissing] = useState(false);
 
-const FAIL_AT = {
-  invalid_api_key: "auth",
-  invalid_request: "body",
-  model_not_found: "model",
-  protocol_not_supported_for_model: "model",
-  protocol_conversion_unsupported: "model",
-  rate_limit_exceeded: "limit",
-  concurrency_exceeded: "limit",
-  upstream_error: "upstream",
-  upstream_timeout_first_byte: "upstream",
-  upstream_timeout_idle: "upstream",
-  upstream_timeout_total: "upstream",
-  provider_circuit_open: "upstream",
-  client_disconnected: "upstream",
-  internal_error: "upstream",
-};
+  useEffect(() => {
+    setTrace(null);
+    setBaseline(null);
+    setMissing(false);
+    if (!requestID) return;
+    api("/traces/" + encodeURIComponent(requestID))
+      .then((d) => {
+        setTrace(d);
+        if (!d.usage?.model) return;
+        api("/latency-stats", { query: { days: 7 } }).then((stats) => {
+          const hit = (stats.items || []).find((row) => row.model === d.usage.model && (!d.provider || row.provider === d.provider));
+          if (hit) setBaseline(hit);
+        }).catch(() => {});
+      })
+      .catch(() => setMissing(true));
+  }, [requestID]);
 
-function flowSteps(detail) {
-  const failed = detail.status === "success" ? -1 : FLOW.findIndex(([key]) => key === (FAIL_AT[detail.error_code] || "upstream"));
-  return FLOW.map(([key, title, hint], i) => {
-    if (failed < 0) return { key, title, hint, state: "ok" };
-    if (i < failed) return { key, title, hint, state: "ok" };
-    if (i === failed) return { key, title, hint: detail.error_code || "请求失败", state: "bad" };
-    return { key, title, hint, state: "idle" };
-  });
-}
-
-function RequestFlow({ detail }) {
-  const steps = flowSteps(detail);
+  if (missing) return <p className="hint">这条调用没有保存调用过程。Trace 只保留 30 天，也可能是在关闭 Trace 的配置下产生的。</p>;
+  if (!trace) return <p className="hint">正在读取调用过程…</p>;
   return (
-    <ol className="flow">
-      {steps.map((step, i) => (
-        <li className={`flow-step ${step.state}`} key={step.key} data-step={step.key}>
-          <div className="flow-rail">
-            <span className="flow-dot" />
-            {i < steps.length - 1 ? <span className="flow-line" /> : null}
-          </div>
-          <div>
-            <div className="flow-title">{step.title}</div>
-            <p className="flow-hint">{step.hint}</p>
-          </div>
-        </li>
-      ))}
-    </ol>
+    <>
+      <Waterfall data={trace} baseline={baseline} />
+      <p className="hint" style={{ marginTop: 8 }}>
+        <a href={"/trace/" + encodeURIComponent(requestID)}>打开完整的调用过程页</a>，可以查看流式节奏、协议转换和请求正文。
+      </p>
+    </>
   );
 }
 
@@ -128,7 +107,7 @@ export default function Records({ bare = false }) {
       <Drawer title={detail?.request_id} width={720} open={!!detail} onClose={() => setDetail(null)}>
         {detail ? (
           <>
-          <RequestFlow detail={detail} />
+          <TraceWaterfall requestID={detail.request_id} />
           <Descriptions column={1} size="small">
             <Descriptions.Item label="协议">{detail.protocol}</Descriptions.Item>
             <Descriptions.Item label="账号">{detail.username || "—"}</Descriptions.Item>
