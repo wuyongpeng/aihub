@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Input, Table, Tag } from "antd";
 import { getPriceCatalog, unitLabel } from "../priceCatalog";
 
-const number = (v) => (v == null ? "—" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 4 }));
+const number = (v) => (v == null ? "—" : "¥" + Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 4 }));
 
 export default function PriceCatalog() {
   const [catalog, setCatalog] = useState(null);

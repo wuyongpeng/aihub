@@ -136,8 +136,8 @@ export default function Models() {
           { title: "上游模型", dataIndex: "upstream_model", ellipsis: true, render: (v, row) => v || (row.routes || []).map((r) => r.upstream_model).join("，") },
           { title: "作者", dataIndex: "vendor", width: 100, render: (v) => v || "—" },
           { title: "模型名", dataIndex: "model_name", width: 140, ellipsis: true },
-          { title: "输入售价", dataIndex: "input_price", width: 90, render: (v) => v ?? "—" },
-          { title: "输出售价", dataIndex: "output_price", width: 90, render: (v) => v ?? "—" },
+          { title: "输入售价", dataIndex: "input_price", width: 90, render: (v) => (v == null ? "—" : "¥" + v) },
+          { title: "输出售价", dataIndex: "output_price", width: 90, render: (v) => (v == null ? "—" : "¥" + v) },
           {
             title: "成本参考",
             width: 150,

@@ -342,3 +342,93 @@ func (s *PG) BackfillCatalogCosts(ctx context.Context) (int, error) {
 	}
 	return n, nil
 }
+
+// BackfillPlaceholderSellPrices 把输入、输出都写成 1 的占位售价换成价格目录里的人民币单价。
+// 1 美元在迁移后会变成 7.2 元，这两种都按占位价处理。目录对不上的模型保持原售价。
+func (s *PG) BackfillPlaceholderSellPrices(ctx context.Context) (int, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT ON (m.id) m.id, m.upstream_model, p.base_url, price.id, price.input_price, price.output_price
+		FROM models m
+		JOIN model_routes r ON r.model_id = m.id AND r.status = 'active'
+		JOIN providers p ON p.id = r.provider_id
+		JOIN LATERAL (
+			SELECT id, input_price, output_price
+			FROM model_prices
+			WHERE model_id = m.id AND effective_at <= now()
+			  AND (effective_until IS NULL OR effective_until > now())
+			ORDER BY effective_at DESC
+			LIMIT 1
+		) price ON true
+		WHERE m.upstream_model <> ''
+		  AND price.input_price = price.output_price
+		  AND price.input_price IN (1, 7.2)
+		ORDER BY m.id, r.priority
+	`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	type pending struct {
+		modelID, priceID int64
+		upstream, base   string
+		input, output    float64
+	}
+	var items []pending
+	for rows.Next() {
+		var it pending
+		if err := rows.Scan(&it.modelID, &it.upstream, &it.base, &it.priceID, &it.input, &it.output); err != nil {
+			return 0, err
+		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	n := 0
+	now := time.Now()
+	for _, it := range items {
+		ref := catalog.MatchFor(it.upstream, it.base)
+		if ref == nil {
+			continue
+		}
+		unit := ref.Unit
+		if unit == "" {
+			unit = catalog.UnitTokens
+		}
+		if unit != catalog.UnitTokens {
+			continue
+		}
+		input, currency := ScaleUSD(ref.Input, ref.Currency)
+		output, _ := ScaleUSD(ref.Output, ref.Currency)
+		if currency == "" {
+			currency = "CNY"
+		}
+		if input == it.input && output == it.output {
+			continue
+		}
+		var cached *float64
+		if ref.CachedInput != nil {
+			cached = ScaleUSDPtr(ref.CachedInput, ref.Currency)
+		}
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return n, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE model_prices SET effective_until=$2 WHERE id=$1`, it.priceID, now); err != nil {
+			_ = tx.Rollback(ctx)
+			return n, err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO model_prices (model_id, input_price, output_price, cached_input_price, currency, effective_at)
+			VALUES ($1,$2,$3,$4,$5,$6)
+		`, it.modelID, input, output, cached, currency, now); err != nil {
+			_ = tx.Rollback(ctx)
+			return n, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}

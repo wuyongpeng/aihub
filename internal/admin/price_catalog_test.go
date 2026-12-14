@@ -93,6 +93,11 @@ func TestImportModelsFillsCostFromCatalog(t *testing.T) {
 		if res.StatusCode != 200 || wrap.Data.UpdatedAt == "" || len(wrap.Data.Vendors) == 0 {
 			t.Fatalf("price-catalog: status %d body %+v", res.StatusCode, wrap.Data)
 		}
+		for _, vendor := range wrap.Data.Vendors {
+			if vendor["currency"] != "CNY" {
+				t.Fatalf("price catalog currency %v", vendor["currency"])
+			}
+		}
 	}
 }
 
@@ -178,5 +183,75 @@ func TestBackfillCatalogCosts(t *testing.T) {
 	}
 	if unknown := got["mimo-unknown"]; unknown == nil || unknown["input_cost"] != nil {
 		t.Fatalf("unknown model should stay without cost: %+v", unknown)
+	}
+}
+
+func TestPlaceholderSellPriceUsesCatalog(t *testing.T) {
+	ctx := context.Background()
+	box, err := cryptox.New("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg, err := store.NewPG(ctx, "postgres://aigw:aigw@127.0.0.1:5432/aigw?sslmode=disable", box)
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(pg.Close)
+	if err := pg.Ping(ctx); err != nil {
+		t.Skip(err)
+	}
+	if err := pg.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stamp := strconv.FormatInt(time.Now().UnixNano(), 10)
+	name := "zz-sell-" + stamp
+	var providerID, modelID int64
+	if err := pg.Pool().QueryRow(ctx, `
+		INSERT INTO providers (name, slug, protocol_family, base_url, path_prefix, upstream_key_enc, status)
+		VALUES ($1, $1, 'openai', 'https://ark.cn-beijing.volces.com', '/api/v3', '\x00', 'active')
+		RETURNING id
+	`, name).Scan(&providerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.Pool().QueryRow(ctx, `
+		INSERT INTO models (alias, public_id, provider_id, upstream_model, vendor, model_name, display_name, client_protocols, status)
+		VALUES ($1, $1, $2, 'doubao-seed-2.1-pro-260115', 'doubao', 'doubao-seed-2.1-pro-260115', $1, '{chat}', 'active')
+		RETURNING id
+	`, name, providerID).Scan(&modelID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.Pool().Exec(ctx, `
+		INSERT INTO model_routes (model_id, provider_id, upstream_model, priority, status)
+		VALUES ($1, $2, 'doubao-seed-2.1-pro-260115', 10, 'active')
+	`, modelID, providerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.Pool().Exec(ctx, `
+		INSERT INTO model_prices (model_id, input_price, output_price, currency, effective_at)
+		VALUES ($1, 1, 1, 'USD', now() - interval '1 hour')
+	`, modelID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pg.Pool().Exec(context.Background(), `DELETE FROM models WHERE id=$1`, modelID)
+		_, _ = pg.Pool().Exec(context.Background(), `DELETE FROM providers WHERE id=$1`, providerID)
+	})
+
+	n, err := pg.BackfillPlaceholderSellPrices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 1 {
+		t.Fatalf("replaced %d", n)
+	}
+	price, ok, err := pg.CurrentPrice(ctx, modelID, time.Now())
+	if err != nil || !ok {
+		t.Fatalf("price ok=%v err=%v", ok, err)
+	}
+	if price.Input != 6 || price.Output != 30 {
+		t.Fatalf("catalog sell price %+v", price)
+	}
+	if again, err := pg.BackfillPlaceholderSellPrices(ctx); err != nil || again != 0 {
+		t.Fatalf("second backfill %d %v", again, err)
 	}
 }
