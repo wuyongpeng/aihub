@@ -16,6 +16,8 @@ func TestMatch(t *testing.T) {
 		{"deepseek-v4-flash", "volcengine-ark", "deepseek-v4-flash", 3},
 		{"mimo-v2.6-pro", "xiaomi-mimo", "mimo-v2.6-pro", 3},
 		{"mimo-v2.6-flash", "xiaomi-mimo", "mimo-v2.6-flash", 1},
+		{"mimo-v2.5-asr", "xiaomi-mimo", "mimo-v2.5-asr", 0.5},
+		{"mimo-v2.5-tts", "xiaomi-mimo", "mimo-v2.5-tts", 0},
 		{"deepseek-chat", "", "", 0},
 		{"ep-20250101xxxxxx", "", "", 0},
 		{"", "", "", 0},
@@ -31,5 +33,14 @@ func TestMatch(t *testing.T) {
 		if m == nil || m.VendorID != tc.vendor || m.Model != tc.price || m.Input != tc.input {
 			t.Errorf("%s: got %+v, want %s/%s/%v", tc.model, m, tc.vendor, tc.price, tc.input)
 		}
+	}
+	if m := Match("mimo-v2.5-asr"); m == nil || m.Unit != UnitHour || m.Output != 0 {
+		t.Errorf("asr unit: %+v", m)
+	}
+	if m := Match("mimo-v2.5-tts"); m == nil || !m.Free() || m.Unit != UnitChars {
+		t.Errorf("tts free: %+v", m)
+	}
+	if m := Match("mimo-v2.6-pro"); m == nil || m.Unit != UnitTokens {
+		t.Errorf("token unit: %+v", m)
 	}
 }

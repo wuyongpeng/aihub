@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Input, Table, Tag } from "antd";
-import { getPriceCatalog } from "../priceCatalog";
+import { getPriceCatalog, unitLabel } from "../priceCatalog";
 
 const number = (v) => (v == null ? "—" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 4 }));
 
@@ -27,7 +27,7 @@ export default function PriceCatalog() {
       <div className="page-head">
         <div>
           <h1>价格目录</h1>
-          <p>主流厂商的公开模型定价，按每百万 token 计。添加模型时如果上游没有返回报价，会用这里的单价作为成本参考。更新于 {catalog?.updated_at || "—"}，不是实时价格。</p>
+          <p>主流厂商的公开模型定价。文本模型按每百万 token 计，语音模型按音频时长或字符数计，见每行的计费单位。添加模型时如果上游没有返回报价，会用这里的单价作为成本参考。更新于 {catalog?.updated_at || "—"}，不是实时价格。</p>
         </div>
         <Input allowClear placeholder="搜索模型或厂商" value={keyword} onChange={(e) => setKeyword(e.target.value)} style={{ width: 240 }} />
       </div>
@@ -39,7 +39,7 @@ export default function PriceCatalog() {
           <div className="panel" key={vendor.id} style={{ marginBottom: 16 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
               <h3 style={{ margin: 0 }}>
-                {vendor.name} <Tag>{vendor.currency} / 百万 token</Tag>
+                {vendor.name} <Tag>{vendor.currency}</Tag>
               </h3>
               <a href={vendor.source} target="_blank" rel="noreferrer">厂商定价页</a>
             </div>
@@ -51,9 +51,10 @@ export default function PriceCatalog() {
               dataSource={items}
               columns={[
                 { title: "模型", dataIndex: "model", render: (v, m) => <span>{v}{m.aliases?.length ? <span className="hint">（{m.aliases.join("、")}）</span> : null}</span> },
-                { title: "输入", dataIndex: "input", align: "right", render: number },
-                { title: "缓存命中", dataIndex: "cached_input", align: "right", render: number },
-                { title: "输出", dataIndex: "output", align: "right", render: number },
+                { title: "计费单位", dataIndex: "unit", width: 100, render: (v) => unitLabel(v) },
+                { title: "单价 / 输入", dataIndex: "input", align: "right", render: number },
+                { title: "缓存命中", dataIndex: "cached_input", align: "right", render: (v, m) => (m.unit === "per_million_tokens" ? number(v) : "—") },
+                { title: "输出", dataIndex: "output", align: "right", render: (v, m) => (m.unit === "per_million_tokens" ? number(v) : "—") },
                 { title: "说明", dataIndex: "note", render: (v) => v || "" },
               ]}
             />

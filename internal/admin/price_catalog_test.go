@@ -70,7 +70,7 @@ func TestImportModelsFillsCostFromCatalog(t *testing.T) {
 	if found == nil {
 		t.Fatal("imported model not listed")
 	}
-	if found["input_cost"] != 6.0 || found["output_cost"] != 30.0 || found["cost_source"] != "catalog" || found["cost_currency"] != "CNY" {
+	if found["input_cost"] != 6.0 || found["output_cost"] != 30.0 || found["cost_source"] != "catalog" || found["cost_currency"] != "CNY" || found["cost_unit"] != "per_million_tokens" {
 		t.Fatalf("catalog cost not applied: %v", found)
 	}
 	if cached, ok := found["cached_input_cost"].(float64); !ok || cached != 1.2 {

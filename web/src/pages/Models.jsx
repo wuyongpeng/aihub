@@ -4,7 +4,7 @@ import dayjs from "dayjs";
 import { api } from "../api";
 import { when } from "../format";
 import { DrawerFooter, StatusTag, drawerWidth } from "../ui";
-import { costSummary, costUnit, getPriceCatalog, matchPrice } from "../priceCatalog";
+import { billingUnit, costSummary, costUnit, getPriceCatalog, isFree, matchPrice } from "../priceCatalog";
 
 function previewID(slug, upstream) {
   if (!slug || !upstream) return "";
@@ -142,8 +142,8 @@ export default function Models() {
             title: "成本参考",
             width: 150,
             render: (_, row) => (costSummary(row) ? (
-              <Tooltip title={costSummary(row) + " " + costUnit(row) + (row.cost_source === "catalog" ? "，来自厂商价格目录" : "，来自上游报价")}>
-                <span>{row.input_cost ?? "—"} / {row.output_cost ?? "—"} {row.cost_currency === "CNY" ? "元" : row.cost_currency === "USD" ? "$" : ""}</span>
+              <Tooltip title={(row.cost_source === "catalog" ? "来自厂商价格目录" : "来自上游报价") + (isFree(row) ? "，厂商当前不收费" : "")}>
+                <span>{costSummary(row)} {costUnit(row)}</span>
               </Tooltip>
             ) : <span className="hint">未收录</span>),
           },
@@ -297,7 +297,11 @@ export default function Models() {
         {priceFor?.input_cost != null || priceFor?.output_cost != null ? (
           <p className="hint">
             成本参考：{costSummary(priceFor) || "输入 " + (priceFor.input_cost ?? "—") + " / 输出 " + (priceFor.output_cost ?? "—")} {costUnit(priceFor)}。这是厂商成本估算，不是售价。
-            <Button size="small" style={{ marginLeft: 8 }} onClick={() => priceForm.setFieldsValue({ input_price: priceFor.input_cost, output_price: priceFor.output_cost })}>用成本参考填入售价</Button>
+            {billingUnit(priceFor) === "per_million_tokens" && !isFree(priceFor) ? (
+              <Button size="small" style={{ marginLeft: 8 }} onClick={() => priceForm.setFieldsValue({ input_price: priceFor.input_cost, output_price: priceFor.output_cost })}>用成本参考填入售价</Button>
+            ) : billingUnit(priceFor) !== "per_million_tokens" ? (
+              <span className="hint"> 按时长或字符计费的模型，售价暂时只能按 token 设置。</span>
+            ) : null}
           </p>
         ) : null}
         <Form
@@ -421,6 +425,7 @@ function CreateModels({ open, providers, onClose, onDone }) {
       cached_input_cost: ref?.cached_input,
       output_cost: ref?.output,
       currency: ref?.currency,
+      cost_unit: ref?.unit,
       price_source: ref ? "catalog" : "",
     }]);
     setSelectedKeys((keys) => [...keys, upstream]);
@@ -446,6 +451,7 @@ function CreateModels({ open, providers, onClose, onDone }) {
             output_cost: row.output_cost,
             currency: row.currency,
             cost_source: row.price_source,
+            cost_unit: row.cost_unit,
           })),
         },
       });

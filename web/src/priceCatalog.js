@@ -26,7 +26,7 @@ export function matchPrice(catalog, model) {
   const prefixed = [];
   for (const vendor of catalog.vendors || []) {
     for (const price of vendor.models || []) {
-      const entry = { ...price, vendor_id: vendor.id, vendor_name: vendor.name, currency: vendor.currency, source: vendor.source };
+      const entry = { ...price, unit: price.unit || vendor.unit, vendor_id: vendor.id, vendor_name: vendor.name, currency: vendor.currency, source: vendor.source };
       for (const key of [price.model, ...(price.aliases || [])]) {
         const k = normalize(key);
         if (name === k) exact.push(entry);
@@ -39,8 +39,26 @@ export function matchPrice(catalog, model) {
   return prefixed[0] || null;
 }
 
+// 计费单位。文本模型按每百万 token，语音模型按音频小时或每万字符。
+const unitText = {
+  per_million_tokens: { CNY: "元 / 百万 token", USD: "美元 / 百万 token" },
+  per_hour: { CNY: "元 / 小时音频", USD: "美元 / 小时音频" },
+  per_10k_characters: { CNY: "元 / 万字符", USD: "美元 / 万字符" },
+};
+
+export function billingUnit(row) {
+  return row?.cost_unit || row?.unit || "per_million_tokens";
+}
+
+export function isFree(row) {
+  return row?.input_cost === 0 && (row?.output_cost == null || row.output_cost === 0);
+}
+
+// costSummary 给出价格数字。按 token 计费的列出输入、缓存命中和输出，其他单位只有一个单价。
 export function costSummary(row) {
   if (row?.input_cost == null && row?.output_cost == null) return "";
+  if (isFree(row)) return "免费";
+  if (billingUnit(row) !== "per_million_tokens") return String(row.input_cost ?? "—");
   const parts = ["输入 " + (row.input_cost ?? "—")];
   if (row.cached_input_cost != null) parts.push("缓存 " + row.cached_input_cost);
   parts.push("输出 " + (row.output_cost ?? "—"));
@@ -48,8 +66,11 @@ export function costSummary(row) {
 }
 
 export function costUnit(row) {
+  if (isFree(row)) return "";
   const currency = row?.cost_currency || row?.currency || "";
-  if (currency === "CNY") return "元 / 百万 token";
-  if (currency === "USD") return "美元 / 百万 token";
-  return "/ 百万 token";
+  return (unitText[billingUnit(row)] || {})[currency] || "";
+}
+
+export function unitLabel(unit) {
+  return { per_million_tokens: "百万 token", per_hour: "小时音频", per_10k_characters: "万字符" }[unit] || unit;
 }

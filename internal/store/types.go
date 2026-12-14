@@ -191,6 +191,7 @@ type Model struct {
 	OutputCost      *float64     `json:"output_cost"`
 	CostCurrency    string       `json:"cost_currency"`
 	CostSource      string       `json:"cost_source"`
+	CostUnit        string       `json:"cost_unit"`
 	Unsplit         bool         `json:"unsplit"`
 }
 

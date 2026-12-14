@@ -190,6 +190,7 @@ func applyCatalog(item *store.UpstreamModel, base string) {
 	if ref := catalog.MatchFor(item.UpstreamModel, base); ref != nil {
 		item.InputCost, item.CachedInput, item.OutputCost = &ref.Input, ref.CachedInput, &ref.Output
 		item.Currency, item.PriceSource = ref.Currency, "catalog"
+		item.CostUnit = ref.Unit
 	}
 }
 

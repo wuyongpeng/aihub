@@ -135,6 +135,18 @@
           "input": 1.32,
           "cached_input": 0.044,
           "output": 3.96
+        },
+        {
+          "model": "deepseek-tts",
+          "unit": "per_10k_characters",
+          "input": 0.45,
+          "note": "官方标价，限时五折 0.225"
+        },
+        {
+          "model": "deepseek-asr",
+          "unit": "per_hour",
+          "input": 0.116,
+          "note": "按音频时长计费，限时五折 0.058"
         }
       ],
       "host": "api.deepseek.com"
@@ -166,6 +178,33 @@
           "cached_input": 0.25,
           "output": 60,
           "note": "定制服务，需联系厂商开通"
+        },
+        {
+          "model": "mimo-v2.5-asr",
+          "unit": "per_hour",
+          "input": 0.5,
+          "note": "按输入音频时长计费，精确到秒"
+        },
+        {
+          "model": "mimo-v2.5-tts",
+          "unit": "per_10k_characters",
+          "input": 0,
+          "output": 0,
+          "note": "限时免费"
+        },
+        {
+          "model": "mimo-v2.5-tts-voiceclone",
+          "unit": "per_10k_characters",
+          "input": 0,
+          "output": 0,
+          "note": "限时免费"
+        },
+        {
+          "model": "mimo-v2.5-tts-voicedesign",
+          "unit": "per_10k_characters",
+          "input": 0,
+          "output": 0,
+          "note": "限时免费"
         }
       ]
     }

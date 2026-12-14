@@ -25,6 +25,7 @@ type UpstreamModel struct {
 	OutputCost    *float64 `json:"output_cost,omitempty"`
 	Currency      string   `json:"currency,omitempty"`
 	PriceSource   string   `json:"price_source,omitempty"`
+	CostUnit      string   `json:"cost_unit,omitempty"`
 }
 
 type ModelSnapshot struct {
@@ -45,6 +46,7 @@ type ImportItem struct {
 	OutputCost    *float64 `json:"output_cost"`
 	Currency      string   `json:"currency"`
 	CostSource    string   `json:"cost_source"`
+	CostUnit      string   `json:"cost_unit"`
 }
 
 type ImportResult struct {
@@ -174,13 +176,17 @@ func (s *PG) ImportModels(ctx context.Context, providerID int64, protocols []str
 				cost.InputCost, cost.CachedInput, cost.OutputCost = &ref.Input, ref.CachedInput, &ref.Output
 				cost.Currency = ref.Currency
 				cost.CostSource = "catalog"
+				cost.CostUnit = ref.Unit
 			}
 		}
 		if cost.InputCost != nil || cost.OutputCost != nil || cost.CachedInput != nil {
 			if cost.CostSource == "" {
 				cost.CostSource = "upstream"
 			}
-			_ = s.SaveUpstreamCost(ctx, id, cost.InputCost, cost.CachedInput, cost.OutputCost, cost.Currency, cost.CostSource)
+			if cost.CostUnit == "" {
+				cost.CostUnit = catalog.UnitTokens
+			}
+			_ = s.SaveUpstreamCost(ctx, id, cost.InputCost, cost.CachedInput, cost.OutputCost, cost.Currency, cost.CostUnit, cost.CostSource)
 		}
 		res.Status = "created"
 		res.ID = id
@@ -216,18 +222,22 @@ func (s *PG) insertImported(ctx context.Context, providerID int64, publicID, ups
 	return id, nil
 }
 
-func (s *PG) SaveUpstreamCost(ctx context.Context, modelID int64, input, cachedInput, output *float64, currency, source string) error {
+func (s *PG) SaveUpstreamCost(ctx context.Context, modelID int64, input, cachedInput, output *float64, currency, unit, source string) error {
+	if unit == "" {
+		unit = catalog.UnitTokens
+	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO model_upstream_costs (model_id, input_cost, cached_input_cost, output_cost, currency, source, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,now())
+		INSERT INTO model_upstream_costs (model_id, input_cost, cached_input_cost, output_cost, currency, unit, source, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,now())
 		ON CONFLICT (model_id) DO UPDATE SET
 			input_cost = EXCLUDED.input_cost,
 			cached_input_cost = EXCLUDED.cached_input_cost,
 			output_cost = EXCLUDED.output_cost,
 			currency = EXCLUDED.currency,
+			unit = EXCLUDED.unit,
 			source = EXCLUDED.source,
 			updated_at = now()
-	`, modelID, input, cachedInput, output, currency, source)
+	`, modelID, input, cachedInput, output, currency, unit, source)
 	return err
 }
 

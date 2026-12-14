@@ -13,8 +13,16 @@ import (
 //go:embed prices.json
 var raw []byte
 
+// 计费单位。文本模型按每百万 token，语音模型按音频小时或每万字符。
+const (
+	UnitTokens = "per_million_tokens"
+	UnitHour   = "per_hour"
+	UnitChars  = "per_10k_characters"
+)
+
 type ModelPrice struct {
 	Model       string   `json:"model"`
+	Unit        string   `json:"unit,omitempty"`
 	Input       float64  `json:"input"`
 	CachedInput *float64 `json:"cached_input,omitempty"`
 	Output      float64  `json:"output"`
@@ -70,6 +78,11 @@ func normalize(model string) string {
 	return strings.ToLower(strings.TrimSpace(strings.ReplaceAll(model, ".", "-")))
 }
 
+// Free 表示厂商当前不收费，例如限时免费。
+func (m *PriceMatch) Free() bool {
+	return m.Input == 0 && m.Output == 0
+}
+
 // Match 按上游模型名查找参考价。精确匹配优先，其次允许带日期或版本后缀，
 // 例如 doubao-seed-2.1-pro-260115 命中 doubao-seed-2.1-pro。
 func Match(model string) *PriceMatch {
@@ -123,6 +136,9 @@ func match(model string, vendors []Vendor) *PriceMatch {
 					continue
 				}
 				if best == nil || len(k) > len(best.Model) {
+					if price.Unit == "" {
+						price.Unit = vendor.Unit
+					}
 					best = &PriceMatch{VendorID: vendor.ID, VendorName: vendor.Name, Currency: vendor.Currency, Source: vendor.Source, ModelPrice: price}
 				}
 			}
