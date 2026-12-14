@@ -408,7 +408,7 @@ func (p *Proxy) attempt(in Input, plan Plan, stream bool) Output {
 	if err != nil {
 		return Output{ErrorCode: apierr.Internal, ErrorMessage: err.Error(), Stream: stream}
 	}
-	applyHeaders(req, in, plan)
+	applyHeaders(req, in, plan, stream)
 
 	watch := &firstByteWatch{}
 	fbTimeout := plan.Route.FirstByteTimeout
@@ -551,9 +551,14 @@ func JoinURL(base, prefix, path string) string {
 	return base + "/" + prefix + path
 }
 
-func applyHeaders(req *http.Request, in Input, plan Plan) {
+func applyHeaders(req *http.Request, in Input, plan Plan, stream bool) {
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
+	// 流式请求声明接受 SSE。有的厂商会按 Accept 决定返回格式，固定发 application/json 会让它们攒成整段 JSON。
+	if stream {
+		req.Header.Set("Accept", "text/event-stream")
+	} else {
+		req.Header.Set("Accept", "application/json")
+	}
 	req.Header.Set("X-Request-Id", in.RequestID)
 	family := plan.Route.ProtocolFamily
 	if plan.Mode == modeResponsesToChat {
