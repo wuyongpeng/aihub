@@ -82,68 +82,48 @@ export default function Waterfall({ data, baseline }) {
     Number(data.usage?.duration_ms) || 0,
     ...rows.map((r) => r.start + r.dur),
   );
+  const failed = data.status !== "success";
+  // 超过 1 秒用秒显示，和参考图一致；更短的请求用毫秒。
+  const useSeconds = total >= 1000;
+  const fmtTime = (ms) => (useSeconds ? (Math.round(ms / 100) / 10) + " s" : Math.round(ms) + " ms");
   const pct = (ms) => (total ? Math.round((ms / total) * 1000) / 10 : 0);
   const pos = (ms) => (total ? (ms / total) * 100 : 0);
   const ticks = [0, 25, 50, 75, 100];
-  const failed = data.status !== "success";
-  const longest = rows.reduce((best, row) => (!best || row.dur > best.dur ? row : best), null);
 
   if (!rows.length) return <p className="hint">这次调用没有可分解的耗时。</p>;
   const current = selected ? rows.find((r) => r.key === selected) : null;
 
   return (
-    <div className="panel">
+    <div className="panel wf-panel">
       <div className="wf-head">
-        <h3>耗时分解</h3>
         <span className={"wf-status " + (failed ? "bad" : "ok")}>
           {failed ? "失败" : "成功"}{failed && data.error_code ? "：" + data.error_code : ""}
         </span>
-        <span className="wf-head-meta">总时长 {fmt(total)}</span>
-        {longest ? <span className="wf-head-meta">耗时最长：{longest.label} {fmt(longest.dur)}，占 {pct(longest.dur)}%</span> : null}
-      </div>
-      <div className="wf-legend">
-        {Object.entries(KIND).map(([key, k]) => (
-          <span key={key} className="wf-legend-item">
-            <span className="wf-swatch" style={{ background: k.color }} />
-            {k.label}
-          </span>
-        ))}
-        <span className="wf-legend-item"><span className="wf-swatch" style={{ background: FAIL_COLOR }} />失败的阶段</span>
+        <span className="wf-head-meta">{data.usage?.input_tokens ?? "—"} 输入 / {data.usage?.output_tokens ?? "—"} 输出 Token</span>
       </div>
       <div className="wf-scroll">
-        <div className="wf" style={{ minWidth: 640 }}>
-          <div className="wf-axis">
-            <span />
-            <div className="wf-track">
-              {ticks.map((t) => (
-                <span key={t} className="wf-tick" style={{ left: t + "%" }}>{Math.round((total * t) / 100)}</span>
-              ))}
-            </div>
-          </div>
+        <div className="wf" style={{ minWidth: 560 }}>
           {rows.map((row) => {
             const kind = KIND[row.kind];
             const left = pos(row.start);
-            const width = Math.max(pos(row.dur), 1.2);
+            const width = Math.max(pos(row.dur), 0.5);
             const bad = row.result === "fail";
             const over = row.kind === "ttft" && baseline?.ttft_p50_ms != null && row.dur > baseline.ttft_p50_ms;
-            const showText = width >= 9;
             const tip = (
               <div>
-                <div>{row.label}</div>
-                <div>耗时 {fmt(row.dur)}，占 {pct(row.dur)}%</div>
+                <div>{row.label} {fmt(row.dur)}，占 {pct(row.dur)}%</div>
                 {row.provider ? <div>供应商 {row.provider}</div> : null}
                 {row.upstreamModel ? <div>上游模型 {row.upstreamModel}</div> : null}
                 {over ? <div>超出近 7 天 p50（{fmt(Math.round(baseline.ttft_p50_ms))}）</div> : null}
                 {bad ? <div>失败：{row.reason || "—"}</div> : null}
-                {row.sub ? <div>包含 {row.sub.map((s) => s.name).join("、")}</div> : null}
+                {row.sub ? <div>包含 {row.sub.map((x) => x.name).join("、")}</div> : null}
               </div>
             );
             return (
               <div key={row.key} className={"wf-row" + (row.depth ? " wf-sub" : "") + (selected === row.key ? " wf-selected" : "") + (bad ? " wf-bad" : "")}
                 onClick={() => setSelected(selected === row.key ? null : row.key)}>
                 <span className="wf-label" title={row.label}>
-                  {row.depth ? "└ " : ""}{row.label}
-                  {row === longest && !bad ? <span className="wf-longest"> 最长</span> : null}
+                  {row.depth ? "└ " : ""}{row.label} <span className="wf-label-ms">{fmtTime(row.dur)}</span>
                   {bad ? <span className="wf-fail-mark"> 失败</span> : null}
                 </span>
                 <Tooltip title={tip} placement="top">
@@ -153,19 +133,32 @@ export default function Waterfall({ data, baseline }) {
                       style={{ left: left + "%", width: width + "%", background: bad ? FAIL_COLOR : kind.color }}
                     />
                     {over ? (
-                      <div className="wf-over" style={{ left: pos(baseline.ttft_p50_ms) + "%", width: Math.max(pos(row.dur - baseline.ttft_p50_ms), 1.2) + "%" }} />
+                      <div className="wf-over" style={{ left: pos(baseline.ttft_p50_ms) + "%", width: Math.max(pos(row.dur - baseline.ttft_p50_ms), 0.5) + "%" }} />
                     ) : null}
-                    {showText ? <span className="wf-bar-text" style={{ left: left + width + 1 + "%" }}>{fmt(row.dur)} · {pct(row.dur)}%</span> : null}
                   </div>
                 </Tooltip>
               </div>
             );
           })}
+          <div className="wf-axis">
+            <span className="wf-total">总计 {fmtTime(total)}</span>
+            <div className="wf-axis-track">
+              {ticks.map((t) => (
+                <span key={t} className="wf-tick" style={{ left: t + "%" }}>{fmtTime((total * t) / 100)}</span>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
-      <p className="hint" style={{ marginTop: 8 }}>
-        点击一行查看说明。等待首包超出该模型在该供应商上近 7 天 p50 的部分用红色虚线标出。
-      </p>
+      <div className="wf-legend">
+        {Object.entries(KIND).map(([key, k]) => (
+          <span key={key} className="wf-legend-item">
+            <span className="wf-swatch" style={{ background: k.color }} />
+            {k.label}
+          </span>
+        ))}
+        {failed ? <span className="wf-legend-item"><span className="wf-swatch" style={{ background: FAIL_COLOR }} />失败的阶段</span> : null}
+      </div>
       {current ? (
         <div className="wf-detail">
           <strong>{current.label}</strong>
@@ -173,13 +166,15 @@ export default function Waterfall({ data, baseline }) {
           {current.switchedTo ? <span>随后切换到 {current.switchedTo}</span> : null}
           <p>{KIND[current.kind].hint}</p>
           {current.sub ? (
-            <p className="hint">包含：{current.sub.map((s) => s.name + " " + s.dur + " 毫秒").join("，")}</p>
+            <p className="hint">包含：{current.sub.map((x) => x.name + " " + x.dur + " 毫秒").join("，")}</p>
           ) : null}
           {current.result === "fail" ? (
             <p className="trace-fail">{current.reason}{current.advice ? " " + current.advice : ""}</p>
           ) : null}
         </div>
-      ) : null}
+      ) : (
+        <p className="hint" style={{ marginTop: 8, marginBottom: 0 }}>点击一行查看说明。</p>
+      )}
     </div>
   );
 }
