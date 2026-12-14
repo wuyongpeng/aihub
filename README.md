@@ -137,7 +137,7 @@ TPM 在请求前按正文长度估算预占（rune 数 / 4，至少 1）。请�
 
 ```bash
 scripts/deploy.sh --check
-# 第一次会生成 dev/deploy.env。填入主密钥、登录密钥和管理员密码后再执行
+# 第一次会生成 .env。填入主密钥、登录密钥和管理员密码后再执行。验证码登录的 AIGW_SES_* 也写在 .env
 scripts/deploy.sh --check
 scripts/deploy.sh
 ```

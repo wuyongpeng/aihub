@@ -23,6 +23,7 @@ docs-check:
 test: docs-check
 	sh scripts/detect-deps_test.sh
 	sh scripts/ensure-redis_test.sh
+	sh scripts/load_env_test.sh
 	go test ./...
 
 detect:

@@ -9,9 +9,15 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 mkdir -p dev
-if [ ! -f dev/deploy.env ] && [ -f deploy.env.example ]; then
-	cp deploy.env.example dev/deploy.env
-	echo "已生成 dev/deploy.env。请填写 AIGW_MASTER_KEY、AIGW_COOKIE_SECRET 和 ADMIN_PASSWORD 后再执行。" >&2
+if [ ! -f .env ] && [ -f dev/deploy.env ]; then
+	cp dev/deploy.env .env
+	chmod 600 .env
+	echo "已把 dev/deploy.env 复制到 .env。之后请改 .env。" >&2
+fi
+if [ ! -f .env ] && [ -f deploy.env.example ]; then
+	cp deploy.env.example .env
+	chmod 600 .env
+	echo "已生成 .env。请填写 AIGW_MASTER_KEY、AIGW_COOKIE_SECRET 和 ADMIN_PASSWORD 后再执行。" >&2
 	exit 1
 fi
 
@@ -30,7 +36,7 @@ case "${1:-}" in
 需要先设置：
   AIGW_MASTER_KEY
   AIGW_COOKIE_SECRET
-也可以把它们写进 dev/deploy.env。
+也可以把它们写进 .env。验证码登录的 AIGW_SES_* 也写在 .env 里。
 首次部署还要设置 ADMIN_PASSWORD，用来创建管理员。
 EOF
 		exit 0
@@ -54,25 +60,7 @@ warn() {
 	echo "注意：$*" >&2
 }
 
-load_env_file() {
-	file=$1
-	[ -f "$file" ] || return 0
-	while IFS= read -r line || [ -n "$line" ]; do
-		case "$line" in
-			""|\#*) continue ;;
-		esac
-		key=${line%%=*}
-		value=${line#*=}
-		case "$key" in
-			AIGW_MASTER_KEY|AIGW_COOKIE_SECRET|AIGW_DATABASE_DSN|AIGW_REDIS_ADDR|AIGW_REDIS_PASSWORD|AIGW_HTTP_ADDR|AIGW_PUBLIC_BASE_URL|ADMIN_USERNAME|ADMIN_PASSWORD)
-				eval "current=\${$key-}"
-				if [ -z "$current" ]; then
-					export "$key=$value"
-				fi
-				;;
-		esac
-	done < "$file"
-}
+. "$ROOT/scripts/load-env.sh"
 
 version_ge() {
 	# $1 actual like 1.26.2 or 25.6.1, $2 minimum major, $3 minimum minor
@@ -143,7 +131,7 @@ health_ok() {
 	return 1
 }
 
-load_env_file dev/deploy.env
+load_env_file .env
 
 echo "开始校验"
 
@@ -165,8 +153,8 @@ ok "Node ${node_version}"
 [ -x scripts/ensure-redis.sh ] || fail "缺少 scripts/ensure-redis.sh"
 ok "项目文件齐全"
 
-[ -n "${AIGW_MASTER_KEY:-}" ] || fail "没有设置 AIGW_MASTER_KEY。请先 export，或写入 dev/deploy.env"
-[ -n "${AIGW_COOKIE_SECRET:-}" ] || fail "没有设置 AIGW_COOKIE_SECRET。请先 export，或写入 dev/deploy.env"
+[ -n "${AIGW_MASTER_KEY:-}" ] || fail "没有设置 AIGW_MASTER_KEY。请先 export，或写入 .env"
+[ -n "${AIGW_COOKIE_SECRET:-}" ] || fail "没有设置 AIGW_COOKIE_SECRET。请先 export，或写入 .env"
 [ "$AIGW_MASTER_KEY" != "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" ] || fail "AIGW_MASTER_KEY 仍是仓库里的演示密钥"
 [ "$AIGW_COOKIE_SECRET" != "dev-cookie-secret-change-me" ] || fail "AIGW_COOKIE_SECRET 仍是仓库里的演示密钥"
 ok "主密钥和登录密钥已设置"

@@ -18,7 +18,7 @@
 
 ## 一键部署
 
-新环境执行 `scripts/deploy.sh`。`--check` 只校验。脚本会构建管理后台和网关，自动使用已有的 PostgreSQL、Redis 容器。没有可用 Redis 时，部署会启动只监听 `127.0.0.1` 的容器 `aihub-redis`。本地没有镜像时会先拉取 `redis:7`，进度显示在终端里。拉取超过 180 秒会停止并报错。缺少管理员时用 `ADMIN_PASSWORD` 创建。密钥从环境变量或 `dev/deploy.env` 读取。`dev/` 不在仓库里，脚本会自动创建目录；缺少配置文件时会从 `deploy.env.example` 生成，并要求先填写再继续。仓库里的演示密钥会被拒绝。
+新环境执行 `scripts/deploy.sh`。`--check` 只校验。脚本会构建管理后台和网关，自动使用已有的 PostgreSQL、Redis 容器。没有可用 Redis 时，部署会启动只监听 `127.0.0.1` 的容器 `aihub-redis`。本地没有镜像时会先拉取 `redis:7`，进度显示在终端里。拉取超过 180 秒会停止并报错。缺少管理员时用 `ADMIN_PASSWORD` 创建。密钥从环境变量或仓库根目录的 `.env` 读取。`.env` 不提交到 git。缺少 `.env` 时，脚本会先沿用已有的 `dev/deploy.env`，否则从 `deploy.env.example` 生成，并要求先填写再继续。`AIGW_SES_*` 和 `AIGW_EMAIL_CODE_*` 写进 `.env` 后，执行 `scripts/deploy.sh --restart` 就会生效。当前 shell 里已经 export 的同名变量优先。仓库里的演示密钥会被拒绝。
 
 ## 依赖发现
 
@@ -30,7 +30,7 @@
 
 ## 验证码登录
 
-验证码登录依赖 `AIGW_SES_SECRET_ID`、`AIGW_SES_SECRET_KEY`、`AIGW_SES_REGION`、`AIGW_SES_FROM_EMAIL`、`AIGW_SES_FROM_NAME` 和 `AIGW_SES_TEMPLATE_ID`。腾讯云 SES 需先验证发信域名，控制台模板的变量名是 `code`。未配置这些变量时，验证码登录不可用，用户名密码登录仍可用。
+验证码登录依赖 `AIGW_SES_SECRET_ID`、`AIGW_SES_SECRET_KEY`、`AIGW_SES_REGION`、`AIGW_SES_FROM_EMAIL`、`AIGW_SES_FROM_NAME` 和 `AIGW_SES_TEMPLATE_ID`。这些变量写在 `.env` 里，改完后执行 `scripts/deploy.sh --restart`。腾讯云 SES 需先验证发信域名，控制台模板的变量名是 `code`。未配置这些变量时，验证码登录不可用，用户名密码登录仍可用。
 
 ## 超时
 
