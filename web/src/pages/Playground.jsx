@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Input, Select, Switch, message } from "antd";
 import { api, streamApi } from "../api";
 
@@ -48,6 +48,25 @@ export default function Playground() {
   const [system, setSystem] = useState("");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
+  // 打字机队列：上游一帧可能带一大段文字，先排队，再按均匀速度逐字显示。
+  const queue = useRef({ text: "", reasoning: "" });
+  const pendingText = useRef(0);
+  const pendingReasoning = useRef(0);
+  useEffect(() => {
+    if (!busy) return;
+    const timer = setInterval(() => {
+      const q = queue.current;
+      if (!q.text && !q.reasoning) return;
+      // 积压越多每次显示越多，最多约 0.5 秒追上真实进度。
+      const take = (str) => str.slice(0, Math.max(1, Math.ceil(str.length / 16)));
+      const addText = take(q.text);
+      const addReasoning = take(q.reasoning);
+      q.text = q.text.slice(addText.length);
+      q.reasoning = q.reasoning.slice(addReasoning.length);
+      setLive((prev) => (prev ? { ...prev, text: prev.text + addText, reasoning: prev.reasoning + addReasoning } : prev));
+    }, 30);
+    return () => clearInterval(timer);
+  }, [busy]);
   const [err, setErr] = useState("");
   const [result, setResult] = useState(null);
   // 流式请求的实时状态：边收边显示正文，并记录首段到达时间、包间隔和保活次数。
@@ -84,18 +103,34 @@ export default function Playground() {
         body: buildBody(protocol, model, stream, system, prompt.trim()),
       };
       if (stream) {
-        setLive({ text: "", reasoning: "", deltas: 0, keepalives: 0, firstMs: null, lastGap: null, maxGap: 0 });
+        queue.current = { text: "", reasoning: "" };
+        pendingText.current = 0;
+        pendingReasoning.current = 0;
+        setLive({ text: "", reasoning: "", deltas: 0, reasoningDeltas: 0, keepalives: 0, firstMs: null, lastGap: null, maxGap: 0 });
         const data = await streamApi("/playground/stream", body, {
-          onDelta: (d) => setLive((prev) => ({
-            ...prev,
-            [d.kind === "reasoning" ? "reasoning" : "text"]: (d.kind === "reasoning" ? prev.reasoning : prev.text) + d.text,
-            deltas: prev.deltas + 1,
-            firstMs: prev.firstMs ?? d.t,
-            lastGap: d.gap,
-            maxGap: Math.max(prev.maxGap, d.gap || 0),
-          })),
+          onDelta: (d) => {
+            if (d.kind === "reasoning") {
+              queue.current.reasoning += d.text;
+              pendingReasoning.current += d.text.length;
+            } else {
+              queue.current.text += d.text;
+              pendingText.current += d.text.length;
+            }
+            setLive((prev) => ({
+              ...prev,
+              deltas: prev.deltas + 1,
+              reasoningDeltas: prev.reasoningDeltas + (d.kind === "reasoning" ? 1 : 0),
+              firstMs: prev.firstMs ?? d.t,
+              lastGap: d.gap,
+              maxGap: Math.max(prev.maxGap, d.gap || 0),
+            }));
+          },
           onKeepalive: () => setLive((prev) => ({ ...prev, keepalives: prev.keepalives + 1 })),
         });
+        // 结束后把队列里剩下的文字一次放出。
+        const rest = queue.current;
+        queue.current = { text: "", reasoning: "" };
+        setLive((prev) => (prev ? { ...prev, text: prev.text + rest.text, reasoning: prev.reasoning + rest.reasoning } : prev));
         setResult(data);
       } else {
         setLive(null);
@@ -178,7 +213,8 @@ export default function Playground() {
                 <div><dt>首段到达</dt><dd>{show(live.firstMs, " ms")}</dd></div>
                 <div><dt>最近包间隔</dt><dd>{show(live.lastGap, " ms")}</dd></div>
                 <div><dt>最大包间隔</dt><dd>{show(live.maxGap, " ms")}</dd></div>
-                <div><dt>已收到</dt><dd>{live.deltas} 段</dd></div>
+                <div><dt>已收到</dt><dd>{live.deltas} 段，其中思考 {live.reasoningDeltas || 0} 段</dd></div>
+                <div><dt>待显示</dt><dd>{pendingText.current && queue.current.text ? "正在逐字显示" : "—"}</dd></div>
                 <div><dt>保活注释</dt><dd>{live.keepalives} 次</dd></div>
                 <div><dt>状态</dt><dd>{busy ? "接收中" : "已结束"}</dd></div>
               </dl>

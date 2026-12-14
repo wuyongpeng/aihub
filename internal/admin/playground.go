@@ -174,19 +174,21 @@ func (e errString) Error() string { return string(e) }
 // 数据面返回 JSON（非流式或错误）时先攒起来，结束时放进 done 事件。
 type playgroundStreamWriter struct {
 	http.ResponseWriter
-	protocol   string
-	parser     *sse.Parser
-	started    time.Time
-	last       time.Time
-	streaming  bool
-	decided    bool
-	buf        bytes.Buffer
-	raw        bytes.Buffer
-	text       strings.Builder
-	deltas     int
-	keepalives int
-	firstMs    int64
-	maxGapMs   int64
+	protocol  string
+	parser    *sse.Parser
+	started   time.Time
+	last      time.Time
+	streaming bool
+	decided   bool
+	buf       bytes.Buffer
+	raw       bytes.Buffer
+	text      strings.Builder
+	deltas    int
+	// reasoningDeltas 是思考过程的段数，用来判断模型是否在流式输出思考过程。
+	reasoningDeltas int
+	keepalives      int
+	firstMs         int64
+	maxGapMs        int64
 }
 
 func newPlaygroundStreamWriter(w http.ResponseWriter, protocol string) *playgroundStreamWriter {
@@ -243,6 +245,9 @@ func (s *playgroundStreamWriter) Write(b []byte) (int, error) {
 		}
 		s.last = now
 		s.deltas++
+		if kind == "reasoning" {
+			s.reasoningDeltas++
+		}
 		s.emit("delta", map[string]any{"t": t, "gap": gap, "text": text, "kind": kind})
 	}
 	return len(b), nil
@@ -278,7 +283,7 @@ func (s *playgroundStreamWriter) finish(base map[string]any) map[string]any {
 	base["text"] = text
 	base["raw"] = raw
 	base["timing"] = map[string]any{
-		"deltas": s.deltas, "keepalives": s.keepalives, "first_ms": s.firstMs, "max_gap_ms": s.maxGapMs,
+		"deltas": s.deltas, "reasoning_deltas": s.reasoningDeltas, "keepalives": s.keepalives, "first_ms": s.firstMs, "max_gap_ms": s.maxGapMs,
 	}
 	s.emit("done", base)
 	return base
