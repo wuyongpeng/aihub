@@ -62,7 +62,10 @@ func (a *API) fetchProviderModels(w http.ResponseWriter, r *http.Request) {
 		reason = fetchErr.Error()
 	}
 	if unsupported {
-		reason = "上游不支持模型列表接口"
+		reason = "上游没有模型列表接口，请手动添加模型名"
+	}
+	if items == nil {
+		items = []store.UpstreamModel{}
 	}
 	_ = a.store.SaveModelSnapshot(r.Context(), id, fetchErr == nil && !unsupported, reason, items)
 	if fetchErr != nil || unsupported {

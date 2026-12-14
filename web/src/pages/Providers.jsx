@@ -20,6 +20,10 @@ export default function Providers() {
   const [models, setModels] = useState([]);
   const [listErr, setListErr] = useState("");
   const [listLoading, setListLoading] = useState(false);
+  // 上游没有模型列表接口时，改为在抽屉里手动添加模型名。
+  const [unsupported, setUnsupported] = useState(false);
+  const [manualModel, setManualModel] = useState("");
+  const [adding, setAdding] = useState(false);
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -77,15 +81,49 @@ export default function Providers() {
     setListing(row);
     setModels([]);
     setListErr("");
+    setUnsupported(false);
+    setManualModel("");
     setListLoading(true);
     try {
       const d = await api(`/providers/${row.id}/model-list`, { method: "POST", body: { timeout_ms: 15000 } });
       setModels(d.items || []);
-      if (!d.ok) setListErr(d.error || "读取失败");
+      setUnsupported(!!d.unsupported);
+      if (!d.ok && !d.unsupported) setListErr(d.error || "读取失败");
     } catch (e) {
       setListErr(e.message);
     } finally {
       setListLoading(false);
+    }
+  };
+
+  const addManualModel = async () => {
+    const name = manualModel.trim();
+    if (!name) {
+      message.error("先填写上游模型名");
+      return;
+    }
+    setAdding(true);
+    try {
+      const d = await api("/models/import", {
+        method: "POST",
+        body: {
+          provider_id: listing.id,
+          client_protocols: listing.protocol_family === "anthropic" ? ["messages"] : ["chat"],
+          items: [{ upstream_model: name, display_name: name }],
+        },
+      });
+      const item = (d.items || [])[0] || {};
+      if (item.status === "error") {
+        message.error(item.message || "添加失败");
+        return;
+      }
+      message.success(item.status === "exists" ? `模型已存在：${item.public_id}` : `已添加 ${item.public_id}，启用前请在模型页设置售价`);
+      setManualModel("");
+      setModels((prev) => [...prev, { upstream_model: name, public_id: item.public_id, exists: true }]);
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setAdding(false);
     }
   };
 
@@ -315,6 +353,26 @@ export default function Providers() {
       >
         <p className="hint">上游成本只在模型列表返回了报价时显示。OpenAI 兼容接口通常只返回模型名，这时会写“上游未提供”。</p>
         {listErr ? <Alert type="error" showIcon message={listErr} style={{ marginBottom: 12 }} /> : null}
+        {unsupported ? (
+          <>
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 12 }}
+              message="这家上游没有模型列表接口"
+              description="豆包方舟等厂商不提供模型列表，需要在厂商控制台查看模型 ID 或接入点 ID，然后在这里手动添加。添加后到模型页设置售价并启用。"
+            />
+            <Space.Compact style={{ width: "100%", marginBottom: 12 }}>
+              <Input
+                placeholder="上游模型名，例如 doubao-seed-1-6-250615 或 ep-20250101xxxxxx"
+                value={manualModel}
+                onChange={(e) => setManualModel(e.target.value)}
+                onPressEnter={addManualModel}
+              />
+              <Button type="primary" loading={adding} onClick={addManualModel}>添加模型</Button>
+            </Space.Compact>
+          </>
+        ) : null}
         <Table
           size="small"
           rowKey="upstream_model"
