@@ -331,6 +331,7 @@ paths:
                       cached_input_cost: {type: number, nullable: true}
                       output_cost: {type: number, nullable: true}
                       currency: {type: string}
+                      cost_unit: {type: string, enum: [per_million_tokens, per_hour, per_10k_characters], description: 计费单位，默认 per_million_tokens}
                       cost_source: {type: string, enum: [upstream, catalog]}
       responses:
         "200": {description: 每个模型的导入结果和汇总}
