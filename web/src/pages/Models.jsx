@@ -138,6 +138,15 @@ export default function Models() {
           { title: "模型名", dataIndex: "model_name", width: 140, ellipsis: true },
           { title: "输入售价", dataIndex: "input_price", width: 90, render: (v) => v ?? "—" },
           { title: "输出售价", dataIndex: "output_price", width: 90, render: (v) => v ?? "—" },
+          {
+            title: "成本参考",
+            width: 150,
+            render: (_, row) => (costSummary(row) ? (
+              <Tooltip title={costSummary(row) + " " + costUnit(row) + (row.cost_source === "catalog" ? "，来自厂商价格目录" : "，来自上游报价")}>
+                <span>{row.input_cost ?? "—"} / {row.output_cost ?? "—"} {row.cost_currency === "CNY" ? "元" : row.cost_currency === "USD" ? "$" : ""}</span>
+              </Tooltip>
+            ) : <span className="hint">未收录</span>),
+          },
           { title: "状态", dataIndex: "status", width: 80, render: (v) => <StatusTag value={v} /> },
           {
             title: "操作",
@@ -286,7 +295,10 @@ export default function Models() {
         destroyOnClose
       >
         {priceFor?.input_cost != null || priceFor?.output_cost != null ? (
-          <p className="hint">成本参考：{costSummary(priceFor) || "输入 " + (priceFor.input_cost ?? "—") + " / 输出 " + (priceFor.output_cost ?? "—")} {costUnit(priceFor)}。这是厂商成本估算，不是售价。</p>
+          <p className="hint">
+            成本参考：{costSummary(priceFor) || "输入 " + (priceFor.input_cost ?? "—") + " / 输出 " + (priceFor.output_cost ?? "—")} {costUnit(priceFor)}。这是厂商成本估算，不是售价。
+            <Button size="small" style={{ marginLeft: 8 }} onClick={() => priceForm.setFieldsValue({ input_price: priceFor.input_cost, output_price: priceFor.output_cost })}>用成本参考填入售价</Button>
+          </p>
         ) : null}
         <Form
           form={priceForm}

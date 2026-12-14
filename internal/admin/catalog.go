@@ -54,10 +54,17 @@ func (a *API) catalogModels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		got, err := a.store.GetToken(r.Context(), id)
-		userID, userErr := a.store.AccountID(r.Context(), requestUser(r))
-		if err != nil || userErr != nil || got.UserID != userID {
+		if err != nil {
 			writeErr(w, http.StatusNotFound, "not found")
 			return
+		}
+		if !preview {
+			// 管理员开启预览后可以用任意令牌查看对方眼中的模型广场；其他情况只能用自己的令牌。
+			userID, userErr := a.store.AccountID(r.Context(), requestUser(r))
+			if userErr != nil || got.UserID != userID {
+				writeErr(w, http.StatusNotFound, "not found")
+				return
+			}
 		}
 		token = &got
 	}

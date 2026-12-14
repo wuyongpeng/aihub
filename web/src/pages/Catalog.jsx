@@ -160,7 +160,11 @@ export default function Catalog() {
       setRows(d.items || []);
       setAuthors(d.authors || []);
       setTotal(d.total || 0);
-    }).catch((e) => setErr(e.message));
+    }).catch((e) => {
+      // 选中的令牌已被删除或不属于当前账号时，去掉令牌筛选重新加载。
+      if (e.status === 404 && tokenID) setTokenID(undefined);
+      else setErr(e.message);
+    });
   };
   useEffect(() => { load(); }, [status, author, endpoint, category, q, page, tokenID, admin, pageSize]);
 
