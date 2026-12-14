@@ -74,9 +74,12 @@ type Input struct {
 	// OnConnected 在 TCP / TLS 连接建立完成时调用，reused 表示复用了已有连接。
 	OnConnected  func(reused bool)
 	OnConnectEnd func(ok bool, code string)
-	OnFirstByte  func(ok bool, code string)
-	OnStreamEnd  func(ok bool, code string)
-	OnAttempt    func(AttemptTrace)
+	// OnFirstByteArrived 在读到上游第一段正文时立刻调用，用来给首包阶段计时。
+	// OnFirstByte 在整段响应结束后才调用，只用于标记失败。
+	OnFirstByteArrived func()
+	OnFirstByte        func(ok bool, code string)
+	OnStreamEnd        func(ok bool, code string)
+	OnAttempt          func(AttemptTrace)
 }
 
 // AttemptTrace 记录一次上游尝试的结果，不含请求或响应正文。
